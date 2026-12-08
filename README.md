@@ -1,2 +1,102 @@
+<p align="center"><img src="assets/logo.png" alt="VerkomVPN" width="220"></p>
+
 # VerkomVPN
-VPN da Verkom compativel com FortiClientVPN
+
+Cliente gráfico e leve para **SSL-VPN FortiGate**, compatível com as conexões do
+FortiClient VPN. Feito para quem administra vários clientes, cada um com mais de
+um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
+
+> Por baixo usa o [openfortivpn](https://github.com/adrienverge/openfortivpn).
+> O VerkomVPN cuida da interface, do failover, das senhas e da segurança.
+
+## Recursos
+
+- **Failover sequencial**: testa os links de uma conexão um por vez, na ordem
+  definida, e conecta no primeiro que responder. Só um token 2FA é gerado.
+- **Token 2FA em janela**, apenas quando o FortiGate pede. Conexões sem 2FA
+  conectam direto.
+- **Conexão persistente**: se o túnel cair, refaz o failover desde o link 1.
+- **Conexões editáveis** (nome, usuário, senha, links) e **importação do backup**
+  do FortiClient (`.conf`).
+- **Senhas no chaveiro do sistema** (GNOME Keyring / KWallet), nunca em arquivo
+  e nunca na linha de comando.
+- **Certificado fixado por gateway**, com aviso se mudar.
+- **Ícone na barra superior** (logo = desconectado, selo laranja = conectando,
+  ✅ = conectado). Fechar a janela mantém o app na barra.
+- **Iniciar com o sistema**, já minimizado na barra superior.
+- Sem regra de `sudo`: o túnel é iniciado por um helper restrito via polkit.
+
+## Plataformas
+
+| Plataforma | Situação |
+|---|---|
+| Linux (Ubuntu/Debian, `.deb`) | ✅ suportado |
+| Linux (Fedora, Arch, Flatpak) | planejado, veja [`packaging/linux`](packaging/linux) |
+| Windows | planejado, veja [`packaging/windows`](packaging/windows) |
+| macOS | planejado, veja [`packaging/macos`](packaging/macos) |
+
+## Instalação (Ubuntu / Debian)
+
+Baixe o `.deb` em **Releases** e instale:
+
+```bash
+sudo apt install ./verkomvpn_*_all.deb
+```
+
+O instalador cria o grupo `verkomvpn` e adiciona seu usuário a ele, o que permite
+conectar sem digitar senha de administrador. Para liberar outro usuário:
+
+```bash
+sudo usermod -aG verkomvpn NOME_DO_USUARIO
+```
+
+No GNOME, o ícone da barra superior usa a extensão **AppIndicator**, que já vem
+ativa no Ubuntu. Em outras distribuições, instale
+`gnome-shell-extension-appindicator`. KDE, XFCE e Cinnamon suportam nativamente.
+
+## Uso
+
+1. Clique em **+** para criar uma conexão, ou no ícone de pasta para importar o
+   backup do FortiClient.
+2. Selecione a conexão e clique em **Conectar** (ou dê clique duplo).
+3. Se o FortiGate pedir, digite o token na janela que abrir.
+
+Em cada conexão, os links ficam um por linha (`host:porta`), na ordem em que
+devem ser tentados.
+
+### Como o failover decide
+
+| Situação | O que acontece |
+|---|---|
+| Link não responde (3 s) | tenta o próximo |
+| Link responde mas falha **antes** da autenticação | tenta o próximo |
+| Senha recusada | para (estaria errada em todos os links) |
+| Falha **depois** do pedido de token | para (trocar de link geraria outro token) |
+| Túnel cai com "persistente" ligado | refaz o failover desde o link 1 |
+
+## Desenvolvimento
+
+```bash
+sudo apt install openfortivpn python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 gir1.2-gdkpixbuf-2.0
+make test     # testes (só biblioteca padrão)
+make run      # roda do código-fonte
+make deb      # gera dist/verkomvpn_<versão>_all.deb
+make install  # gera e instala o .deb
+```
+
+Rodando do código-fonte sem o pacote instalado, o app usa `sudo -n openfortivpn`
+e precisa de uma regra NOPASSWD. Com o pacote instalado, usa o helper.
+
+Estrutura do repositório: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Modelo de segurança: [`SECURITY.md`](SECURITY.md).
+
+### Publicar uma versão
+
+1. Atualize `__version__` em `src/verkomvpn/__init__.py` e o `CHANGELOG.md`.
+2. `git tag v0.1.0 && git push --tags`
+3. O GitHub Actions roda os testes, gera o `.deb` e anexa à Release.
+
+## Licença
+
+[Apache-2.0](LICENSE). FortiGate e FortiClient são marcas da Fortinet, Inc.;
+este projeto não tem vínculo com a Fortinet.

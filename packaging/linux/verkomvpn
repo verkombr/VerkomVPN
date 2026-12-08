@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+"""Lancador instalado em /usr/bin/verkomvpn pelo pacote .deb."""
+import sys
+
+sys.path.insert(0, "/usr/lib/verkomvpn")
+
+from verkomvpn.__main__ import main  # noqa: E402
+
+sys.exit(main())

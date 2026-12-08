@@ -1,0 +1,57 @@
+#!/usr/bin/python3 -I
+"""verkomvpn-helper - inicia o openfortivpn como root, com argumentos restritos.
+
+Executado via pkexec (regra polkit: membros do grupo "verkomvpn" nao
+precisam de senha). Aceita SOMENTE:
+
+    verkomvpn-helper HOST PORTA USUARIO SHA256_DO_CERTIFICADO
+
+e sempre monta o mesmo comando, sem nenhuma opcao vinda do usuario. Assim,
+liberar este helper nao equivale a liberar root, ao contrario de uma regra
+sudo para o openfortivpn (que aceita --pppd-plugin, -c arquivo etc.).
+
+A senha e o token chegam pela entrada padrao, nunca pela linha de comando.
+Este arquivo e autocontido de proposito: roda como root e nao importa nada
+de diretorios graváveis pelo usuario (python3 -I).
+"""
+import os
+import re
+import sys
+
+OPENFORTIVPN = "/usr/bin/openfortivpn"
+
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$")
+USER_RE = re.compile(r"^[A-Za-z0-9._@\\][A-Za-z0-9._@\\\-]{0,127}$")
+CERT_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def die(msg, code=2):
+    print(f"verkomvpn-helper: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def main(argv):
+    if len(argv) != 5:
+        die("uso: verkomvpn-helper HOST PORTA USUARIO SHA256")
+    host, port, user, cert = argv[1:]
+    if not HOST_RE.match(host):
+        die("host inválido")
+    if not port.isdigit() or not 0 < int(port) < 65536:
+        die("porta inválida")
+    if not USER_RE.match(user):
+        die("usuário inválido")
+    if not CERT_RE.match(cert):
+        die("hash de certificado inválido")
+    if os.geteuid() != 0:
+        die("precisa rodar como root (use pkexec)")
+
+    cmd = [OPENFORTIVPN, f"{host}:{int(port)}",
+           "-c", "/dev/null",            # ignora /etc/openfortivpn/config
+           "-u", user,
+           "--trusted-cert", cert,
+           "--pppd-accept-remote"]       # FortiGate que nao informa o IP remoto
+    os.execv(OPENFORTIVPN, cmd)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
