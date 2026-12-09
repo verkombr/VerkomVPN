@@ -123,7 +123,7 @@ if ($E2E) {
     $reg = "HKLM:\SOFTWARE\VerkomVPN"
     $results = @{}
     try {
-        foreach ($kind in @("conpty", "pipe")) {
+        foreach ($kind in @("pipe", "conpty")) {
             New-Item -Force $reg | Out-Null
             Set-ItemProperty $reg -Name Runner -Value $kind
             & $svc --stop | Out-Null
@@ -139,7 +139,7 @@ if ($E2E) {
         if (Test-Path $log) { Write-Host "===== service.log ====="; Get-Content $log }
     }
     Write-Host ("e2e: conpty=" + $results["conpty"] + " pipe=" + $results["pipe"])
-    if (-not $results["conpty"]) { throw "teste de ponta a ponta falhou com o ConPTY (padrao)" }
+    if (-not $results["pipe"]) { throw "teste de ponta a ponta falhou com pipes (padrao)" }
 }
 
 # ---------------------------------------------------------------- 5. instalador

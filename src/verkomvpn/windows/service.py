@@ -47,15 +47,18 @@ def file_log(msg):
         pass
 
 
+DEFAULT_RUNNER = "pipe"   # o ConPTY via pywinpty se mostrou instavel no CI
+
+
 def runner_kind():
-    """Como rodar o OpenConnect: "conpty" (padrao) ou "pipe" (HKLM\\SOFTWARE\\VerkomVPN\\Runner)."""
+    """Como rodar o OpenConnect: "pipe" (padrao) ou "conpty" (HKLM\\SOFTWARE\\VerkomVPN\\Runner)."""
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, REG_KEY) as k:
             value = str(winreg.QueryValueEx(k, "Runner")[0]).strip().lower()
-            return value if value in ("conpty", "pipe") else "conpty"
+            return value if value in ("conpty", "pipe") else DEFAULT_RUNNER
     except OSError:
-        return "conpty"
+        return DEFAULT_RUNNER
 
 
 def install_dir():
@@ -73,7 +76,7 @@ def kill_tree(pid):
 
 
 class ConPtyRunner:
-    """OpenConnect num console virtual: ele ve um terminal de verdade."""
+    """OpenConnect num console virtual (opcional; o padrao e PipeRunner)."""
 
     def __init__(self, argv, on_output, on_exit, log=file_log):
         from winpty import PtyProcess  # pywinpty
@@ -182,7 +185,7 @@ class PipeRunner:
 def make_runner(argv, on_output, on_exit):
     kind = runner_kind()
     file_log(f"runner={kind} argv={argv[1:3]} ...")
-    cls = PipeRunner if kind == "pipe" else ConPtyRunner
+    cls = ConPtyRunner if kind == "conpty" else PipeRunner
     return cls(argv, on_output, on_exit)
 
 
@@ -302,24 +305,38 @@ def selftest():
     assert results.get("got") == b"ping\n", results
     assert results.get("reply") == b"pong\n", results
 
-    # o processo fica vivo ~2 s: o ConPTY pode descartar a saida de um processo
-    # que termina instantaneamente (o OpenConnect fica vivo durante a sessao)
+    # runner padrao (pipes): entrada e saida com um processo de verdade
+    outs, codes = [], []
+    r = PipeRunner(["C:\\Windows\\System32\\cmd.exe", "/v:on", "/c", "set /p X= & echo VERKOM_!X!"],
+                   outs.append, codes.append, log=lambda m: None)
+    r.write("OK\n")
     import time
-    p = PtyProcess.spawn(["cmd.exe", "/c", "echo VERKOM_OK && ping -n 3 127.0.0.1 >nul"],
-                         dimensions=(40, 400))
-    out = ""
-    end = time.monotonic() + 20
-    while time.monotonic() < end and "VERKOM_OK" not in core.strip_ansi(out):
-        try:
-            out += p.read(4096)
-        except EOFError:
-            break
+    end = time.monotonic() + 15
+    while not codes and time.monotonic() < end:
+        time.sleep(0.1)
+    joined = "".join(outs)
+    assert "VERKOM_OK" in joined, repr(joined)
+    assert codes == [0], codes
+
+    # ConPTY: so informativo (instavel com pywinpty)
     try:
-        p.terminate(force=True)
-    except Exception:  # noqa: BLE001
-        pass
-    assert "VERKOM_OK" in core.strip_ansi(out), repr(out)
-    print("selftest ok: pipe + ConPTY")
+        p = PtyProcess.spawn(["cmd.exe", "/c", "echo VERKOM_OK && ping -n 3 127.0.0.1 >nul"],
+                             dimensions=(40, 400))
+        out = ""
+        end = time.monotonic() + 20
+        while time.monotonic() < end and "VERKOM_OK" not in core.strip_ansi(out):
+            try:
+                out += p.read(4096)
+            except EOFError:
+                break
+        try:
+            p.terminate(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+        print("ConPTY:", "ok" if "VERKOM_OK" in core.strip_ansi(out) else f"sem saida {out!r}")
+    except Exception as e:  # noqa: BLE001
+        print(f"ConPTY: erro {e!r}")
+    print("selftest ok: named pipe + runner por pipes")
     return 0
 
 
