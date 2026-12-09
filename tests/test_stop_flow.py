@@ -56,6 +56,16 @@ while True: time.sleep(1)
 """
 
 
+CLIENT_REJECTS_PASSWORD = r"""
+import sys
+while True:
+    sys.stdout.write("Password: "); sys.stdout.flush()
+    if not sys.stdin.readline():
+        break
+    print("POST https://x/remote/logincheck", flush=True)
+"""
+
+
 class FakeLoop:
     """Substitui o GLib: idle_add/timeout_add_seconds processados por pump()."""
 
@@ -166,6 +176,12 @@ class StopFlowTests(unittest.TestCase):
         self.assertEqual(w.finished, ["Desconectado"])
         # logout (1s no teste) + SIGTERM ignorado + SIGKILL apos 1s
         self.assertLess(time.monotonic() - t, 5)
+
+
+    def test_rejected_password_is_not_resent(self):
+        w = self.start(CLIENT_REJECTS_PASSWORD)
+        self.assertTrue(self.loop.pump(lambda: w.finished, timeout=8), "tela ficou travada")
+        self.assertEqual(w.finished, [app.PASSWORD_REJECTED])
 
 
 if __name__ == "__main__":

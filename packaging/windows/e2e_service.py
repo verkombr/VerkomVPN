@@ -13,8 +13,14 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
+from verkomvpn import core  # noqa: E402
 from verkomvpn.protocol import LineReader, encode  # noqa: E402
 from verkomvpn.windows import pipe  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(__file__))
+from fake_fortigate import FakeFortiGate  # noqa: E402
+
+PASSWORD = "Sénha 123!@#"
 
 PIN = "pin-sha256:" + "A" * 43 + "="
 
@@ -67,7 +73,59 @@ def main():
     print("---- codigo de saida:", msgs[-1].get("code"))
     assert "127.0.0.1" in out, "o OpenConnect nao produziu a saida esperada"
     assert "\x1b" not in out, "sobraram codigos de terminal na saida"
+    check_password(label)
     print(f"e2e ok ({label})")
+
+
+def check_password(label):
+    """A senha precisa chegar ao FortiGate exatamente como foi digitada."""
+    import queue
+    import threading
+    fg = FakeFortiGate().start()
+    conn = connect()
+    events = queue.Queue()
+
+    def reader():
+        r = LineReader()
+        while True:
+            data = conn.read()
+            if not data:
+                events.put({"ev": "eof"})
+                return
+            for m in r.feed(data):
+                events.put(m)
+
+    threading.Thread(target=reader, daemon=True).start()
+    conn.write(encode({"op": "connect", "host": "127.0.0.1", "port": fg.port, "user": "teste",
+                       "cert": core.cert_spki_pin(fg.der)}))
+    out, sent, stopped, code = "", False, False, None
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        try:
+            m = events.get(timeout=0.5)
+        except queue.Empty:
+            m = {}
+        if m.get("ev") == "output":
+            out += m["text"]
+        if m.get("ev") in ("exit", "eof", "error"):
+            code = m.get("code", m.get("msg"))
+            break
+        if not sent and "Password:" in out:
+            conn.write(encode({"op": "input", "text": PASSWORD + "\n"}))
+            sent = True
+        if fg.credentials and not stopped:
+            conn.write(encode({"op": "stop", "force": True}))
+            stopped = True
+    conn.close()
+    fg.stop()
+    print(f"---- login no FortiGate falso ({label}) ----")
+    print(core.strip_ansi(out).strip()[-2000:])
+    print("requisicoes:", [(m, p) for m, p, _ in fg.requests])
+    print("senha recebida:", [repr(c) for c in fg.credentials], "| esperada:", repr(PASSWORD))
+    print("codigo de saida:", code)
+    assert sent, "o OpenConnect nao pediu a senha"
+    assert fg.credentials, "o OpenConnect nao enviou o login"
+    assert fg.credentials[0] == PASSWORD, "a senha chegou diferente ao servidor"
 
 
 if __name__ == "__main__":

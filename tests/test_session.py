@@ -236,6 +236,21 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.backend.handles, [])
         self.assertIn("certificado alterado", self.ui.finished_msg)
 
+    def test_password_sent_once_never_in_loop(self):
+        s = self.make(gws=("a.com:443", "b.com:443"))
+        s.start()
+        h = self.started()
+        h.out("Password: ")
+        self.loop.pump(lambda: h.written)
+        h.out("POST https://a.com/remote/logincheck\nPassword: ")   # recusada
+        self.loop.pump(lambda: h.stops)
+        self.assertEqual(h.written, ["segredo\n"])      # uma vez so
+        self.assertEqual(h.stops, [True])                # encerra na hora
+        h.exit(1)
+        self.loop.pump(lambda: self.ui.finished_msg)
+        self.assertEqual(self.ui.finished_msg, core.PASSWORD_REJECTED)
+        self.assertEqual(len(self.backend.handles), 1)   # nao tenta o link 2
+
     def test_new_cert_is_pinned(self):
         s = self.make()
         s.start()

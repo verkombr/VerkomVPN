@@ -133,6 +133,22 @@ class ConPtyRunner:
                 pass
 
 
+# O OpenConnect para Windows le a entrada por pipe com fgetws() em modo texto
+# (a CRT converte "\r\n" em "\n") e so remove o fim de linha se ele for "\r\n".
+# Enviando "\r\r\n", a CRT entrega "\r\n" e o OpenConnect remove os dois.
+# O texto vai na pagina de codigo ANSI do sistema (o OpenConnect chama
+# setlocale(LC_ALL, "")). O teste e2e confere isso com um FortiGate falso.
+PIPE_NEWLINE = "\r\r\n"
+
+
+def encode_pipe_input(text):
+    data = text.replace("\n", PIPE_NEWLINE)
+    try:
+        return data.encode("mbcs", errors="strict")
+    except (UnicodeEncodeError, LookupError):
+        return data.encode("utf-8")
+
+
 class PipeRunner:
     """OpenConnect com entrada/saida por pipes comuns (sem console virtual).
 
@@ -171,7 +187,7 @@ class PipeRunner:
         self.on_exit(code)
 
     def write(self, text):
-        self.proc.stdin.write(text.encode("utf-8"))
+        self.proc.stdin.write(encode_pipe_input(text))
         self.proc.stdin.flush()
 
     def interrupt(self):

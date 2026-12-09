@@ -246,6 +246,9 @@ def is_auth_failure(line):
     return any(m in low for m in AUTH_FAIL_MARKERS)
 
 
+PASSWORD_REJECTED = "Senha recusada pelo servidor. Confira a senha (o app não tenta de novo para não bloquear o usuário)."
+
+
 def is_connected_line(line):
     low = line.lower()
     return any(m in low for m in CONNECTED_MARKERS)

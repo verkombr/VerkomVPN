@@ -3,6 +3,18 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.4.1] - 2026-12-09
+
+### Corrigido
+- **Senha reenviada em loop** quando o servidor a recusava (Windows e Linux com
+  OpenConnect), o que pode bloquear o usuário no FortiGate. Agora a senha vai uma
+  única vez por tentativa; se o servidor pedir de novo, o app para com "Senha
+  recusada" e não tenta os outros links.
+- Windows: a senha chegava ao servidor com um fim de linha a mais (o OpenConnect
+  para Windows só remove "\r\n" ao ler por pipe). O serviço agora envia no
+  formato esperado e na página de código do sistema; o CI confere com um
+  FortiGate falso, inclusive com acentos.
+
 ## [0.4.0] - 2026-12-09
 
 ### Adicionado

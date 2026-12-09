@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, APP_NAME, __version__  # noqa: E402
-from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, cert_sha256, cert_spki_pin,
+from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, PASSWORD_REJECTED, cert_sha256, cert_spki_pin,
                     get_server_cert, is_connected_line, USER_RE, Config, check_pin, classify_prompt,  # noqa: E402
                     decide_after_exit, is_auth_failure,
                     merge_profiles, parse_forticlient_backup, parse_gateway_list,
@@ -609,7 +609,7 @@ class VpnWindow(Gtk.ApplicationWindow):
         return False
 
     def _start_vpn(self, s, idx, host, port, cert, pin):
-        s.update(idx=idx, connected=False, otp_prompted=False, auth_failed=False)
+        s.update(idx=idx, connected=False, otp_prompted=False, auth_failed=False, pw_sent=False)
         if not backend.engine_installed(s["engine"]):
             pkg = s["engine"]
             self._stop_session(f"{ENGINE_LABELS[pkg]} não está instalado: sudo apt install {pkg}")
@@ -662,9 +662,18 @@ class VpnWindow(Gtk.ApplicationWindow):
                 GLib.idle_add(self._ask_otp, s)
                 buf = ""
             elif kind == "password":
-                GLib.idle_add(self._log, buf + " ********")
-                self._write(s["pw"] + "\n")
                 buf = ""
+                if s.get("pw_sent"):
+                    # pedida de novo = recusada; nunca reenviar em loop
+                    # (o FortiGate pode bloquear o usuario)
+                    s["auth_failed"] = True
+                    s["fail_msg"] = PASSWORD_REJECTED
+                    GLib.idle_add(self._log, "Password: (pedida de novo — senha recusada)")
+                    GLib.idle_add(self._stop_session, PASSWORD_REJECTED)
+                    continue
+                s["pw_sent"] = True
+                GLib.idle_add(self._log, "Password: ********")
+                self._write(s["pw"] + "\n")
             elif kind == "cert":
                 # certificado diferente do fixado: nunca aceitar por aqui
                 GLib.idle_add(self._log, buf + " no")
@@ -755,7 +764,7 @@ class VpnWindow(Gtk.ApplicationWindow):
         preciso, SIGKILL), mesmo ele rodando como root.
         """
         s = self.sess
-        if s is None:
+        if s is None or s.get("stopping"):
             return
         s["stopping"] = True
         s["stop_msg"] = msg

@@ -124,6 +124,7 @@ class Session:
     def _start_tunnel(self, idx, host, port, sha, pin):
         self.idx = idx
         self.connected = self.otp_prompted = self.auth_failed = False
+        self.pw_sent = False
         self.fail_msg = None
         self._buf = ""
         self.ui.log(f"Motor: {core.ENGINE_LABELS[self.engine]}")
@@ -156,8 +157,17 @@ class Session:
             if not self.stopping:
                 self.ui.ask_token(self)
         elif kind == "password":
-            self.ui.log(self._buf + " ********")
             self._buf = ""
+            if self.pw_sent:
+                # o servidor pediu a senha de novo: ela foi recusada. Nunca
+                # reenviar em loop (o FortiGate pode bloquear o usuario).
+                self.ui.log("Password: (pedida de novo — senha recusada)")
+                self.auth_failed = True
+                self.fail_msg = core.PASSWORD_REJECTED
+                self.stop(core.PASSWORD_REJECTED)
+                return
+            self.pw_sent = True
+            self.ui.log("Password: ********")
             self._write(self.pw + "\n")
         elif kind == "cert":
             self.ui.log(self._buf + " no")
