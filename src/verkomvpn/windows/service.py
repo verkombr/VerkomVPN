@@ -206,15 +206,22 @@ def selftest():
     assert results.get("got") == b"ping\n", results
     assert results.get("reply") == b"pong\n", results
 
-    p = PtyProcess.spawn(["cmd.exe", "/c", "echo VERKOM_OK"], dimensions=(40, 400))
+    # o processo fica vivo ~2 s: o ConPTY pode descartar a saida de um processo
+    # que termina instantaneamente (o OpenConnect fica vivo durante a sessao)
+    import time
+    p = PtyProcess.spawn(["cmd.exe", "/c", "echo VERKOM_OK && ping -n 3 127.0.0.1 >nul"],
+                         dimensions=(40, 400))
     out = ""
-    while True:
+    end = time.monotonic() + 20
+    while time.monotonic() < end and "VERKOM_OK" not in core.strip_ansi(out):
         try:
             out += p.read(4096)
         except EOFError:
             break
-        if not p.isalive() and "VERKOM_OK" in core.strip_ansi(out):
-            break
+    try:
+        p.terminate(force=True)
+    except Exception:  # noqa: BLE001
+        pass
     assert "VERKOM_OK" in core.strip_ansi(out), repr(out)
     print("selftest ok: pipe + ConPTY")
     return 0
