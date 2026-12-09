@@ -51,14 +51,37 @@ jobs:
           code="$(python3 -c 'import sys; sys.path.insert(0, "src"); import verkomvpn; print(verkomvpn.__version__)')"
           test "v$code" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != versao $code"; exit 1; }
       - name: Gerar .deb
-        run: bash scripts/build-deb.sh
+        run: |
+          bash scripts/build-deb.sh
+          # copia com nome fixo: .../releases/latest/download/verkomvpn_latest_all.deb
+          cp dist/verkomvpn_*_all.deb dist/verkomvpn_latest_all.deb
       - uses: actions/upload-artifact@v6
         with:
           name: verkomvpn-deb
           path: dist/*.deb
+      - name: Notas da versao (CHANGELOG.md)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="$ver" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}' CHANGELOG.md > release-notes.md
+          cat >> release-notes.md <<'EOF'
+
+          ## Instalação
+
+          ```bash
+          sudo apt install ./verkomvpn_*_all.deb
+          ```
+
+          Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar.
+          EOF
+          cat release-notes.md
       - name: Publicar na Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.deb
-          generate_release_notes: true
+          body_path: release-notes.md
+          make_latest: true

@@ -12,14 +12,25 @@ liberar este helper nao equivale a liberar root, ao contrario de uma regra
 sudo para o cliente VPN (que aceitaria --script, --pppd-plugin, -c etc.).
 
 A senha e o token chegam pela entrada padrao, nunca pela linha de comando.
+
+O helper fica como supervisor do cliente VPN (processo filho). Para cancelar,
+o app escreve Ctrl+\\ no terminal: o proprio terminal gera SIGQUIT para o
+grupo em primeiro plano, sem checagem de permissao. O cliente VPN ignora
+SIGQUIT; o helper reage encerrando o filho: SIGTERM e, se ele nao sair em
+KILL_AFTER segundos, SIGKILL. Assim o app, que roda sem privilegios, sempre
+consegue cancelar uma conexao, inclusive durante o pedido de token.
+SIGHUP (terminal fechado) tem o mesmo efeito.
 Este arquivo e autocontido de proposito: roda como root e nao importa nada
 de diretorios gravaveis pelo usuario (python3 -I).
 """
 import os
 import re
+import signal
 import sys
+import time
 
 OPENFORTIVPN = "/usr/bin/openfortivpn"
+KILL_AFTER = 3.0          # s entre SIGTERM e SIGKILL ao cancelar
 OPENCONNECT_CANDIDATES = ("/usr/sbin/openconnect", "/usr/bin/openconnect")
 SAFE_ENV = {
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -35,6 +46,50 @@ PIN_RE = re.compile(r"^pin-sha256:[A-Za-z0-9+/]{43}=$")
 def die(msg, code=2):
     print(f"verkomvpn-helper: {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+def run_supervised(exe, cmd, env, kill_after=KILL_AFTER):
+    """Executa o cliente VPN como filho e devolve o codigo de saida dele."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            # Ctrl+\ e o "pare" do helper; sem isso o cliente geraria core dump
+            signal.signal(signal.SIGQUIT, signal.SIG_IGN)
+            os.execve(exe, cmd, env)
+        finally:
+            os._exit(127)
+
+    stop = {"at": None}
+
+    def on_stop(signum, frame):
+        if stop["at"] is None:
+            stop["at"] = time.monotonic()
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    # Ctrl+C do terminal e para o filho (mesmo grupo); o helper nao morre
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGQUIT, on_stop)   # app pediu para parar (Ctrl+\)
+    signal.signal(signal.SIGHUP, on_stop)    # terminal fechado
+    signal.signal(signal.SIGTERM, on_stop)
+
+    while True:
+        try:
+            done, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return 1
+        if done:
+            if os.WIFEXITED(status):
+                return os.WEXITSTATUS(status)
+            return 128 + os.WTERMSIG(status)
+        if stop["at"] is not None and time.monotonic() - stop["at"] > kill_after:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.1)
 
 
 def find_openconnect():
@@ -79,7 +134,7 @@ def main(argv):
                "-u", user,
                "--trusted-cert", cert,
                "--pppd-accept-remote"]       # FortiGate que nao informa o IP remoto
-    os.execve(exe, cmd, SAFE_ENV)
+    sys.exit(run_supervised(exe, cmd, SAFE_ENV))
 
 
 if __name__ == "__main__":

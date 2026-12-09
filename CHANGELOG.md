@@ -3,6 +3,17 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.1] - 2026-12-09
+
+### Corrigido
+- Cancelar o token ou desconectar travava a tela em "Desconectando…": o
+  OpenConnect ignorava o cancelamento durante o pedido de token e o app, sem
+  privilégios, não conseguia encerrá-lo. Agora o `verkomvpn-helper`
+  supervisiona o cliente e o encerra quando o app pede (Ctrl+\ no terminal);
+  cancelar o token é imediato e desconectar faz logout limpo.
+- Watchdog: a tela nunca fica presa mais de 15 s.
+- Não envia mais um token vazio ao cancelar (gerava outra tentativa de login).
+
 ## [0.3.0] - 2026-12-09
 
 ### Adicionado

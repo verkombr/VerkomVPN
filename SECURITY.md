@@ -8,13 +8,19 @@ a interface, que roda como usuário comum, da única parte privilegiada:
 ```
 VerkomVPN (usuário)
    └─ pkexec /usr/lib/verkomvpn/verkomvpn-helper MOTOR HOST PORTA USUÁRIO CERT
-        ├─ exec openconnect --protocol=fortinet HOST:PORTA --user USUÁRIO
+        │  (supervisor: encerra o cliente quando o app pede)
+        ├─ openconnect --protocol=fortinet HOST:PORTA --user USUÁRIO
         │        --servercert pin-sha256:… --reconnect-timeout 30
-        └─ exec openfortivpn HOST:PORTA -c /dev/null -u USUÁRIO
+        └─ openfortivpn HOST:PORTA -c /dev/null -u USUÁRIO
                  --trusted-cert SHA256 --pppd-accept-remote
 ```
 
 O cliente VPN é executado com ambiente limpo (só `PATH` e `LANG`).
+
+Para cancelar, o app (sem privilégios) escreve Ctrl+\ no terminal do cliente;
+o terminal gera SIGQUIT, que o cliente ignora e o helper usa como ordem de
+parada (SIGTERM e, após 3 s, SIGKILL). Desconectar uma VPN ativa usa Ctrl+C
+primeiro, para o logout limpo restaurar rotas e DNS.
 
 - **O helper aceita apenas 5 argumentos validados** (motor, host, porta,
   usuário e certificado no formato do motor) e sempre monta o mesmo comando.

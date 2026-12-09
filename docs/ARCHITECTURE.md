@@ -48,9 +48,17 @@ Tudo o que uma versão Windows ou macOS também vai precisar:
 6. Quando o processo termina, `decide_after_exit` diz se tenta o próximo link,
    reconecta, tenta de novo mais tarde ou encerra.
 
-Para desconectar, o app escreve Ctrl+C e Enter no pty. Se o processo não sair,
-manda SIGTERM e, por fim, fecha o pty (SIGHUP). Isso funciona mesmo com o
-processo rodando como root.
+Para encerrar, o app só escreve no pty, o que funciona mesmo com o cliente
+rodando como root:
+
+- **conectado**: Ctrl+C → o cliente faz logout e restaura rotas/DNS; se não
+  sair em 6 s, segue para o passo abaixo;
+- **autenticando / pedindo token**, ou depois do logout sem resposta:
+  Ctrl+\ → o terminal gera SIGQUIT; o cliente ignora e o `verkomvpn-helper`,
+  que supervisiona o cliente, manda SIGTERM e, após 3 s, SIGKILL;
+- um watchdog libera a tela em 15 s mesmo sem confirmação.
+
+`tests/test_stop_flow.py` cobre os três casos com um pty real.
 
 ## Portando para outra plataforma
 

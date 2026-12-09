@@ -1,7 +1,6 @@
 """Interface GTK4 do VerkomVPN para Linux."""
 import os
 import pty
-import signal
 import subprocess
 import termios
 import threading
@@ -700,17 +699,17 @@ class VpnWindow(Gtk.ApplicationWindow):
         return False
 
     def _on_exit(self, s, fd, code):
-        if self.master == fd:
-            self.master = None
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+        # o terminal e fechado so aqui, pela sessao dona dele
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        if s is not self.sess:
+            return False  # sessao antiga, ja liberada pelo watchdog
+        self.master = None
         self.proc = None
         if self.otp_win:
             self.otp_win.destroy()
-        if s is not self.sess:
-            return False
         if s["stopping"]:
             self._finish_session(s.get("stop_msg", "Desconectado"))
             return False
@@ -747,7 +746,14 @@ class VpnWindow(Gtk.ApplicationWindow):
         return False
 
     def _stop_session(self, msg):
-        """Encerra a sessao: derruba o tunel (se houver) e cancela reconexoes."""
+        """Encerra a sessao: derruba o tunel (se houver) e cancela reconexoes.
+
+        Conectado: Ctrl+C para o cliente fazer logout e restaurar rotas/DNS;
+        se nao sair em LOGOUT_TIMEOUT s, fecha o terminal.
+        Ainda autenticando (ex.: pedido de token): fecha o terminal na hora.
+        Fechar o terminal faz o helper encerrar o cliente (SIGTERM e, se
+        preciso, SIGKILL), mesmo ele rodando como root.
+        """
         s = self.sess
         if s is None:
             return
@@ -756,14 +762,42 @@ class VpnWindow(Gtk.ApplicationWindow):
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
-        if self.proc is not None:
-            self._set_status("Desconectando…")
-            self.btn.set_sensitive(False)
-            self._write("\x03")  # Ctrl+C
-            self._write("\n")    # destrava o openfortivpn se ele estiver lendo o token
-            GLib.timeout_add_seconds(3, self._force_stop, self.proc, 1)
-        else:
+        if self.proc is None:
             self._finish_session(msg)
+            return
+        proc = self.proc
+        self.btn.set_sensitive(False)
+        if s["connected"]:
+            self._set_status("Desconectando…")
+            self._write("\x03")  # Ctrl+C: logout limpo
+            GLib.timeout_add_seconds(LOGOUT_TIMEOUT, self._hangup, proc)
+        else:
+            self._set_status("Cancelando…")
+            self._hangup(proc)
+        GLib.timeout_add_seconds(STOP_WATCHDOG, self._stop_watchdog, s)
+
+    def _hangup(self, proc):
+        """Pede ao helper que encerre o cliente VPN, mesmo rodando como root.
+
+        Escreve Ctrl+\\ no terminal: o proprio terminal entrega SIGQUIT ao
+        grupo em primeiro plano, sem checagem de permissao. O cliente VPN
+        ignora esse sinal e o helper o encerra (SIGTERM e, se preciso, SIGKILL).
+        """
+        if proc is self.proc and proc.poll() is None:
+            self._write("\x1c")
+        return False
+
+    def _stop_watchdog(self, s):
+        """Garantia final: a tela nunca fica presa em "Desconectando…"."""
+        if s is self.sess and s["stopping"]:
+            self._log("O cliente VPN não confirmou o encerramento a tempo.")
+            if self.proc is not None:
+                self._hangup(self.proc)
+            self.proc = None
+            self.master = None   # o fd e fechado pela thread de leitura ao terminar
+            self._finish_session("Encerramento não confirmado. Se a rede estiver estranha, "
+                                 "desconecte e reconecte o Wi-Fi/cabo.")
+        return False
 
     def _finish_session(self, msg):
         self.sess = None
@@ -771,25 +805,6 @@ class VpnWindow(Gtk.ApplicationWindow):
         self._set_status(msg)
         if self.quit_after:
             self.app.quit()
-
-    def _force_stop(self, proc, stage):
-        if proc.poll() is not None:
-            return False
-        if stage == 1:
-            self._write("\n")
-            try:
-                os.kill(proc.pid, signal.SIGTERM)  # o sudo repassa ao openfortivpn
-            except OSError:
-                pass
-            GLib.timeout_add_seconds(3, self._force_stop, proc, 2)
-        elif self.master is not None and proc is self.proc:
-            # ultimo recurso: fecha o terminal -> SIGHUP + fim da entrada
-            fd, self.master = self.master, None
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        return False
 
     # --------------------------------------------------------------- OTP --
     def _ask_otp(self, s):
@@ -870,6 +885,10 @@ class VpnWindow(Gtk.ApplicationWindow):
                 self._stop_session("Desconectado")
 
         dialog.choose(self, None, on_choice)
+
+
+LOGOUT_TIMEOUT = 6    # s para o logout limpo antes de forcar
+STOP_WATCHDOG = 15    # s ate liberar a tela mesmo sem confirmacao
 
 
 # --------------------------------------------------------- autostart ----

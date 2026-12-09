@@ -38,19 +38,44 @@ um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 | Windows | planejado, veja [`packaging/windows`](packaging/windows) |
 | macOS | planejado, veja [`packaging/macos`](packaging/macos) |
 
-## Instalação (Ubuntu / Debian)
+## Instalação
 
-Baixe o `.deb` em **Releases** e instale:
+<p align="center">
+  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/verkomvpn_latest_all.deb"><b>⬇️ Baixar a versão mais recente (.deb)</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/verkombr/VerkomVPN/releases">Todas as versões</a>
+</p>
+
+Ubuntu 24.04 ou mais novo, ou Debian 13 ou mais novo (precisa do GTK 4.10+).
+
+### Opção 1: um comando (baixa, instala e configura)
 
 ```bash
-sudo apt install ./verkomvpn_*_all.deb
+curl -fsSL https://raw.githubusercontent.com/verkombr/VerkomVPN/main/scripts/install.sh | bash
 ```
 
-O instalador cria o grupo `verkomvpn` e adiciona seu usuário a ele, o que permite
-conectar sem digitar senha de administrador. Para liberar outro usuário:
+Enquanto o repositório for **privado**, use o GitHub CLI logado (`gh auth login`):
 
 ```bash
-sudo usermod -aG verkomvpn NOME_DO_USUARIO
+gh api repos/verkombr/VerkomVPN/contents/scripts/install.sh --jq .content | base64 -d | bash
+```
+
+O mesmo comando também **atualiza** para a versão mais nova.
+
+### Opção 2: baixar o arquivo
+
+Baixe o `.deb` pelo link acima (ou em **Releases**) e instale pelo terminal:
+
+```bash
+sudo apt install ./verkomvpn_latest_all.deb
+```
+
+Instalando pelo terminal, o instalador cria o grupo `verkomvpn` e coloca seu
+usuário nele, o que permite conectar sem digitar a senha de administrador. Se
+instalar com dois cliques (loja de aplicativos), rode uma vez:
+
+```bash
+sudo usermod -aG verkomvpn $USER
 ```
 
 No GNOME, o ícone da barra superior usa a extensão **AppIndicator**, que já vem
@@ -95,9 +120,12 @@ Modelo de segurança: [`SECURITY.md`](SECURITY.md).
 
 ### Publicar uma versão
 
-1. Atualize `__version__` em `src/verkomvpn/__init__.py` e o `CHANGELOG.md`.
-2. `git tag v0.1.0 && git push --tags`
-3. O GitHub Actions roda os testes, gera o `.deb` e anexa à Release.
+1. Atualize `__version__` em `src/verkomvpn/__init__.py` e o `CHANGELOG.md`
+   (seção `## [X.Y.Z] - data`).
+2. `git tag vX.Y.Z && git push --tags`
+3. O GitHub Actions roda os testes, gera o `.deb` e cria a Release com as notas
+   do CHANGELOG, o `verkomvpn_X.Y.Z_all.deb` e o `verkomvpn_latest_all.deb`
+   (usado pelo link de download e pelo `scripts/install.sh`).
 
 ## Licença
 
