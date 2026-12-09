@@ -54,8 +54,9 @@ Name: "{autodesktop}\VerkomVPN"; Filename: "{app}\VerkomVPN.exe"; Tasks: desktop
 [Run]
 Filename: "{app}\service\VerkomVPN-Service.exe"; Parameters: "--install"; \
     StatusMsg: "Registrando o serviço VerkomVPN..."; Flags: runhidden waituntilterminated
+; sem skipifsilent: depois de uma atualizacao silenciosa (pelo proprio app), ele reabre
 Filename: "{app}\VerkomVPN.exe"; Description: "Abrir o VerkomVPN"; \
-    Flags: nowait postinstall skipifsilent runasoriginaluser
+    Flags: nowait postinstall runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM VerkomVPN.exe /F"; \

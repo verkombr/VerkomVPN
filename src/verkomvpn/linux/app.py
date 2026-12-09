@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .. import APP_ID, APP_NAME, __version__  # noqa: E402
+from .. import APP_ID, APP_NAME, __version__, updates  # noqa: E402
 from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, PASSWORD_REJECTED, cert_sha256, cert_spki_pin,
                     get_server_cert, is_connected_line, USER_RE, Config, check_pin, classify_prompt,  # noqa: E402
                     decide_after_exit, is_auth_failure,
@@ -21,7 +21,7 @@ from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, PASSWORD_REJECTED, ce
 from . import backend  # noqa: E402
 from .paths import ICON_DIR, POLKIT_GROUP  # noqa: E402
 from .secrets import Passwords  # noqa: E402
-from .tray import (MENU_CONNECT_LAST, MENU_CONNECT_SUB, MENU_DISCONNECT,  # noqa: E402
+from .tray import (MENU_CONNECT_LAST, MENU_CONNECT_SUB, MENU_DISCONNECT, MENU_UPDATE,  # noqa: E402
                    MENU_PROFILE_BASE, MENU_QUIT, MENU_SHOW, MENU_STATUS, Tray)
 
 # ---------------------------------------------------------------- window ----
@@ -70,6 +70,9 @@ class VpnWindow(Gtk.ApplicationWindow):
             engines_menu.append(ENGINE_LABELS[e], f"win.default-engine::{e}")
         menu.append_submenu("Motor padrão", engines_menu)
         menu.append("Iniciar com o sistema", "win.autostart")
+        menu.append("Esconder a janela ao conectar", "win.hide-on-connect")
+        menu.append("Verificar atualizações automaticamente", "win.auto-update")
+        menu.append("Verificar atualizações agora", "win.check-update")
         menu.append(f"Sobre o {APP_NAME}", "win.about")
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                   tooltip_text="Menu")
@@ -88,6 +91,14 @@ class VpnWindow(Gtk.ApplicationWindow):
         about = Gio.SimpleAction.new("about", None)
         about.connect("activate", self._on_about)
         self.add_action(about)
+        for name, key in (("hide-on-connect", "hide_on_connect"), ("auto-update", "check_updates")):
+            a = Gio.SimpleAction.new_stateful(name, None,
+                                              GLib.Variant("b", self.cfg.get(key, True)))
+            a.connect("change-state", self._on_bool_pref, key)
+            self.add_action(a)
+        chk = Gio.SimpleAction.new("check-update", None)
+        chk.connect("activate", lambda *_: self._check_updates(manual=True))
+        self.add_action(chk)
         title = Gtk.Box(spacing=8)
         logo_path = os.path.join(ICON_DIR, "verkomvpn.png")
         if os.path.isfile(logo_path):
@@ -103,6 +114,19 @@ class VpnWindow(Gtk.ApplicationWindow):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                        margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
         self.set_child(root)
+
+        self.update_info = None
+        self.update_bar = Gtk.Box(spacing=8, visible=False)
+        self.update_bar.add_css_class("card")
+        self.update_label = Gtk.Label(xalign=0, hexpand=True, wrap=True, margin_start=8)
+        self.update_btn = Gtk.Button(label="Atualizar")
+        self.update_btn.add_css_class("suggested-action")
+        self.update_btn.connect("clicked", lambda *_: self._start_update())
+        later = Gtk.Button(label="Depois", margin_end=6)
+        later.connect("clicked", lambda *_: self.update_bar.set_visible(False))
+        for w in (self.update_label, self.update_btn, later):
+            self.update_bar.append(w)
+        root.append(self.update_bar)
 
         self.search = Gtk.SearchEntry(placeholder_text="Buscar cliente…")
         self.search.connect("search-changed", lambda *_: self.listbox.invalidate_filter())
@@ -191,6 +215,9 @@ class VpnWindow(Gtk.ApplicationWindow):
                 items.append({"id": MENU_CONNECT_SUB, "label": "Conectar a…",
                               "children": [{"id": i, "label": n[:60]}
                                            for i, n in self.tray_profiles.items()]})
+        info = getattr(self, "update_info", None)
+        if info is not None:
+            items.append({"id": MENU_UPDATE, "label": f"Atualizar para a versão {info.version}"})
         items += [{"id": 6, "separator": True}, {"id": MENU_QUIT, "label": "Sair"}]
         self.tray.update(icon, APP_NAME, text, items)
 
@@ -229,8 +256,111 @@ class VpnWindow(Gtk.ApplicationWindow):
             self._connect_profile(self.cfg.get("last"))
         elif item_id in getattr(self, "tray_profiles", {}):
             self._connect_profile(self.tray_profiles[item_id])
+        elif item_id == MENU_UPDATE:
+            self.present()
+            self._start_update()
         elif item_id == MENU_QUIT:
             self._confirm_quit()
+        return False
+
+    # ------------------------------------------------------ preferencias --
+    def _on_bool_pref(self, action, value, key):
+        action.set_state(value)
+        self.cfg[key] = value.get_boolean()
+        self.config.save()
+
+    # ------------------------------------------------------- atualizacao --
+    def _check_updates(self, manual=False):
+        if not manual and not self.cfg.get("check_updates", True):
+            return True
+        if manual:
+            self._set_status("Verificando atualizações…")
+
+        def work():
+            try:
+                info = updates.check()
+                GLib.idle_add(self._update_checked, info, None, manual)
+            except updates.UpdateError as e:
+                GLib.idle_add(self._update_checked, None, str(e), manual)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True   # mantem o timer periodico
+
+    def _update_checked(self, info, error, manual):
+        if error:
+            if manual:
+                self._set_status(f"Não foi possível verificar: {error}")
+            return False
+        if info is None:
+            if manual:
+                self._set_status(f"Você já está na versão mais recente ({__version__}).")
+            return False
+        first = self.update_info is None
+        self.update_info = info
+        self.update_label.set_text(f"Nova versão {info.version} disponível "
+                                   f"(você tem a {__version__}).")
+        self.update_bar.set_visible(True)
+        self._update_tray()
+        if first or manual:
+            self._notify(APP_NAME, f"Nova versão {info.version} disponível.")
+        return False
+
+    def _start_update(self):
+        info = self.update_info
+        if info is None:
+            return
+        if self.sess is not None:
+            self._set_status("Desconecte a VPN antes de atualizar.")
+            return
+        if not backend.using_helper():
+            # rodando do codigo-fonte: so mostra onde baixar
+            Gtk.UriLauncher.new(info.page).launch(self, None, None)
+            return
+        self.update_btn.set_sensitive(False)
+        self._set_status(f"Baixando a versão {info.version}…")
+        cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                             "verkomvpn")
+
+        def work():
+            try:
+                path = updates.download_verified(info, updates.ASSET_DEB, cache)
+            except updates.UpdateError as e:
+                GLib.idle_add(self._update_failed, str(e))
+                return
+            os.chmod(path, 0o644)
+            GLib.idle_add(self._set_status, "Instalando (o sistema vai pedir a sua senha)…")
+            r = subprocess.run(["pkexec", "apt-get", "install", "-y", path],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                tail = (r.stderr or r.stdout).strip().splitlines()[-1:] or ["cancelado"]
+                GLib.idle_add(self._update_failed, tail[0])
+                return
+            GLib.idle_add(self._update_installed, info)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_failed(self, msg):
+        self.update_btn.set_sensitive(True)
+        self._set_status(f"Atualização não concluída: {msg}")
+        return False
+
+    def _update_installed(self, info):
+        self.update_bar.set_visible(False)
+        self.update_info = None
+        self._update_tray()
+        dialog = Gtk.AlertDialog(message=f"{APP_NAME} atualizado para a versão {info.version}",
+                                 detail="Reinicie o app para usar a versão nova.",
+                                 buttons=["Depois", "Reiniciar agora"],
+                                 cancel_button=0, default_button=1)
+
+        def on_choice(d, res):
+            try:
+                if d.choose_finish(res) == 1 and self.sess is None:
+                    os.execv("/usr/bin/verkomvpn", ["/usr/bin/verkomvpn"])
+            except GLib.Error:
+                pass
+
+        dialog.choose(self, None, on_choice)
         return False
 
     def _on_autostart(self, action, value):
@@ -693,6 +823,9 @@ class VpnWindow(Gtk.ApplicationWindow):
                 self.otp_win.destroy()
             extra = " · persistente" if s["persistent"] else ""
             self._set_status(f"✅ Conectado — {s['name']} (link {s['idx'] + 1}){extra}")
+            tray = getattr(self, "tray", None)
+            if tray is not None and tray.available and self.cfg.get("hide_on_connect", True):
+                self.set_visible(False)
             self._notify("VPN conectada", f"{s['name']} pelo link {s['idx'] + 1}")
         elif is_auth_failure(line):
             s["auth_failed"] = True
@@ -950,6 +1083,8 @@ class App(Gtk.Application):
         if first:
             self.win = VpnWindow(self)
             self.win._update_tray()
+            GLib.timeout_add_seconds(5, lambda: self.win._check_updates() and False)
+            GLib.timeout_add_seconds(updates.CHECK_INTERVAL, self.win._check_updates)
         if first and self.start_hidden and self.tray.available:
             return  # iniciado com o sistema: fica so na barra superior
         self.win.present()

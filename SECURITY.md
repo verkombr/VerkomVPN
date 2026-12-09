@@ -65,6 +65,15 @@ VerkomVPN.exe (usuário)
   poderia se passar por ele. Verificar o processo do servidor do pipe está
   nos próximos passos.
 
+## Atualizações
+
+O app consulta a API pública de Releases do GitHub (só leitura, sem login) e
+aceita apenas arquivos publicados na Release deste repositório. Antes de
+instalar, confere o SHA-256 contra o `SHA256SUMS` da mesma Release. Isso
+protege contra download corrompido; a autenticidade vem do HTTPS do GitHub.
+Com a assinatura de código (próximo passo), o Windows também passa a conferir
+o editor do instalador.
+
 ## Reportar uma vulnerabilidade
 
 Não abra issue pública. Use **Security → Report a vulnerability** no GitHub

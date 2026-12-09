@@ -3,6 +3,21 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] - 2026-12-09
+
+### Adicionado
+- **Esconder a janela ao conectar**: quando a VPN conecta, a janela vai para a
+  bandeja/barra superior (opção no menu ☰, ligada por padrão).
+- **Aviso de atualização**: ao abrir (e a cada 12 h) o app consulta a última
+  versão publicada; se houver uma nova, mostra um aviso com o botão
+  **Atualizar** (também no menu do ícone). Opção no menu ☰ para desligar e
+  "Verificar atualizações agora".
+  - Windows: baixa o instalador, confere o SHA-256 e instala em modo silencioso
+    (o Windows pede permissão uma vez); o app reabre sozinho.
+  - Linux: baixa o `.deb`, confere o SHA-256 e instala com o `apt` (o sistema
+    pede a senha); depois oferece reiniciar o app.
+- Cada Release publica um `SHA256SUMS`.
+
 ## [0.4.1] - 2026-12-09
 
 ### Corrigido

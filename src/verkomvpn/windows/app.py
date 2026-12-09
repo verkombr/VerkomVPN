@@ -2,17 +2,18 @@
 import getpass
 import os
 import sys
+import threading
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QPushButton, QSystemTrayIcon,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__, core
+from .. import APP_NAME, __version__, core, updates
 from ..session import Session
 from . import autostart, paths
 from .client import ServiceBackend
@@ -151,6 +152,8 @@ class MainWindow(QMainWindow):
         self.token_dlg = None
         self.quit_after = False
         self.tray_hint_shown = False
+        self.update_info = None
+        self.hidden_for = None
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(paths.icon("verkomvpn.png")))
@@ -190,10 +193,33 @@ class MainWindow(QMainWindow):
             pass
         self.autostart_act.toggled.connect(self._toggle_autostart)
         menu.addAction(self.autostart_act)
+        for text, key in (("Esconder a janela ao conectar", "hide_on_connect"),
+                          ("Verificar atualizações automaticamente", "check_updates")):
+            act = QAction(text, menu, checkable=True)
+            act.setChecked(bool(self.cfg.get(key, True)))
+            act.toggled.connect(lambda on, key=key: self._set_pref(key, on))
+            menu.addAction(act)
+        menu.addAction("Verificar atualizações agora", lambda: self.check_updates(manual=True))
+        menu.addSeparator()
         menu.addAction(f"Sobre o {APP_NAME}", self._about)
         menu_btn.setMenu(menu)
         bar.addWidget(menu_btn)
         lay.addLayout(bar)
+
+        self.update_bar = QFrame()
+        self.update_bar.setFrameShape(QFrame.Shape.StyledPanel)
+        ub = QHBoxLayout(self.update_bar)
+        self.update_label = QLabel()
+        self.update_label.setWordWrap(True)
+        self.update_btn = QPushButton("Atualizar")
+        self.update_btn.clicked.connect(self.start_update)
+        later = QPushButton("Depois")
+        later.clicked.connect(lambda: self.update_bar.setVisible(False))
+        ub.addWidget(self.update_label, 1)
+        ub.addWidget(self.update_btn)
+        ub.addWidget(later)
+        self.update_bar.setVisible(False)
+        lay.addWidget(self.update_bar)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Buscar cliente…")
@@ -442,7 +468,11 @@ class MainWindow(QMainWindow):
         if self.tray.isVisible():
             self.tray.showMessage(title, body, self.icons["on"], 4000)
 
-    def changed(self, _session):
+    def changed(self, session):
+        if (session.connected and self.hidden_for is not session
+                and self.cfg.get("hide_on_connect", True) and self.tray.isVisible()):
+            self.hidden_for = session
+            self.hide()
         self.update_tray()
 
     def finished(self, session, msg):
@@ -479,6 +509,9 @@ class MainWindow(QMainWindow):
                 sub = m.addMenu("Conectar a…")
                 for n in names:
                     sub.addAction(n[:60], lambda n=n: self.connect_profile(n))
+        if self.update_info is not None:
+            m.addAction(f"Atualizar para a versão {self.update_info.version}",
+                        lambda: (self.show_window(), self.start_update()))
         m.addSeparator()
         m.addAction("Sair", self.confirm_quit)
 
@@ -515,6 +548,80 @@ class MainWindow(QMainWindow):
                 == QMessageBox.StandardButton.Yes:
             self.quit_after = True
             self.sess.stop("Desconectado")
+
+    # -------------------------------------------------------- atualizacao --
+    def _set_pref(self, key, on):
+        self.cfg[key] = bool(on)
+        self.config.save()
+
+    def check_updates(self, manual=False):
+        if not manual and not self.cfg.get("check_updates", True):
+            return
+        if manual:
+            self.set_status("Verificando atualizações…")
+
+        def work():
+            try:
+                self.loop.post(self._update_checked, updates.check(), None, manual)
+            except updates.UpdateError as e:
+                self.loop.post(self._update_checked, None, str(e), manual)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_checked(self, info, error, manual):
+        if error:
+            if manual:
+                self.set_status(f"Não foi possível verificar: {error}")
+            return
+        if info is None:
+            if manual:
+                self.set_status(f"Você já está na versão mais recente ({__version__}).")
+            return
+        first = self.update_info is None
+        self.update_info = info
+        self.update_label.setText(f"Nova versão {info.version} disponível "
+                                  f"(você tem a {__version__}).")
+        self.update_bar.setVisible(True)
+        self.update_tray()
+        if first or manual:
+            self.notify(APP_NAME, f"Nova versão {info.version} disponível.")
+
+    def start_update(self):
+        info = self.update_info
+        if info is None:
+            return
+        if self.sess is not None:
+            return self.set_status("Desconecte a VPN antes de atualizar.")
+        if not getattr(sys, "frozen", False):
+            QDesktopServices.openUrl(QUrl(info.page))   # rodando do codigo-fonte
+            return
+        self.update_btn.setEnabled(False)
+        self.set_status(f"Baixando a versão {info.version}…")
+        dest = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                            "VerkomVPN", "updates")
+
+        def work():
+            try:
+                path = updates.download_verified(info, updates.ASSET_WINDOWS, dest)
+            except updates.UpdateError as e:
+                self.loop.post(self._update_failed, str(e))
+                return
+            self.loop.post(self._run_installer, path)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_failed(self, msg):
+        self.update_btn.setEnabled(True)
+        self.set_status(f"Atualização não concluída: {msg}")
+
+    def _run_installer(self, path):
+        self.set_status("Abrindo o instalador (o Windows vai pedir permissão)…")
+        try:
+            # o instalador pede elevacao, fecha o app, atualiza e reabre o app
+            os.startfile(path, "open", "/SILENT /SUPPRESSMSGBOXES /NORESTART")
+        except OSError as e:
+            return self._update_failed(f"não foi possível abrir o instalador: {e}")
+        QTimer.singleShot(1500, self.app.quit)
 
     # ------------------------------------------------------------- extras --
     def _toggle_autostart(self, on):
@@ -577,4 +684,8 @@ def main(argv=None):
 
     win = MainWindow(app, start_hidden=hidden)
     server.newConnection.connect(lambda: (server.nextPendingConnection(), win.show_window()))
+    QTimer.singleShot(5000, win.check_updates)
+    periodic = QTimer(win)
+    periodic.timeout.connect(win.check_updates)
+    periodic.start(updates.CHECK_INTERVAL * 1000)
     return app.exec()

@@ -138,6 +138,8 @@ jobs:
           Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar.
           EOF
           cat release-notes.md
+          # o app confere os downloads de atualizacao contra este arquivo
+          (cd dist && sha256sum *.deb *.exe > SHA256SUMS && cat SHA256SUMS)
           ls -la dist
       - name: Publicar na Release
         uses: softprops/action-gh-release@v3
@@ -145,5 +147,6 @@ jobs:
           files: |
             dist/*.deb
             dist/*.exe
+            dist/SHA256SUMS
           body_path: release-notes.md
           make_latest: true

@@ -24,7 +24,10 @@ um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 - **Certificado fixado por gateway**, com aviso se mudar.
 - **Ícone na barra superior** (logo = desconectado, selo laranja = conectando,
   ✅ = conectado). Fechar a janela mantém o app na barra.
-- **Iniciar com o sistema**, já minimizado na barra superior.
+- **Iniciar com o sistema**, já minimizado na barra superior; ao conectar, a
+  janela vai sozinha para a bandeja.
+- **Atualização pelo próprio app**: avisa quando sai versão nova e instala com
+  um clique (download conferido pelo `SHA256SUMS` da Release).
 - **Dois motores**: OpenConnect (padrão, com túnel DTLS/UDP) ou openfortivpn,
   por conexão. O motor padrão fica no menu ☰.
 - Sem regra de `sudo`: o túnel é iniciado por um helper restrito via polkit.
