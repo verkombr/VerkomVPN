@@ -118,14 +118,28 @@ Remove-Item Env:QT_QPA_PLATFORM
 Write-Host "autoteste do app ok"
 
 if ($E2E) {
-    & "$Stage\service\VerkomVPN-Service.exe" --install
-    Check "instalacao do servico"
+    # testa as duas formas de rodar o OpenConnect e mostra o log do servico
+    $svc = "$Stage\service\VerkomVPN-Service.exe"
+    $reg = "HKLM:\SOFTWARE\VerkomVPN"
+    $results = @{}
     try {
-        python "$Root\packaging\windows\e2e_service.py"
-        Check "teste de ponta a ponta do servico"
+        foreach ($kind in @("conpty", "pipe")) {
+            New-Item -Force $reg | Out-Null
+            Set-ItemProperty $reg -Name Runner -Value $kind
+            & $svc --stop | Out-Null
+            & $svc --install
+            Check "instalacao do servico"
+            python "$Root\packaging\windows\e2e_service.py" $kind
+            $results[$kind] = ($LASTEXITCODE -eq 0)
+        }
     } finally {
-        & "$Stage\service\VerkomVPN-Service.exe" --uninstall
+        & $svc --uninstall
+        Remove-Item -Recurse -Force $reg -ErrorAction SilentlyContinue
+        $log = Join-Path $env:ProgramData "VerkomVPN\service.log"
+        if (Test-Path $log) { Write-Host "===== service.log ====="; Get-Content $log }
     }
+    Write-Host ("e2e: conpty=" + $results["conpty"] + " pipe=" + $results["pipe"])
+    if (-not $results["conpty"]) { throw "teste de ponta a ponta falhou com o ConPTY (padrao)" }
 }
 
 # ---------------------------------------------------------------- 5. instalador

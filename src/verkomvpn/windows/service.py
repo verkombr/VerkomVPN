@@ -29,6 +29,33 @@ from . import pipe
 
 SERVICE_NAME = "VerkomVPN"
 CREATE_NO_WINDOW = 0x08000000
+REG_KEY = r"SOFTWARE\VerkomVPN"          # HKLM: so administradores alteram
+LOG_DIR = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "VerkomVPN")
+LOG_FILE = os.path.join(LOG_DIR, "service.log")
+
+
+def file_log(msg):
+    """Log do servico para diagnostico. Nunca recebe senha nem token."""
+    try:
+        import time
+        os.makedirs(LOG_DIR, exist_ok=True)
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 512 * 1024:
+            os.replace(LOG_FILE, LOG_FILE + ".1")
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg.rstrip() + "\n")
+    except OSError:
+        pass
+
+
+def runner_kind():
+    """Como rodar o OpenConnect: "conpty" (padrao) ou "pipe" (HKLM\\SOFTWARE\\VerkomVPN\\Runner)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, REG_KEY) as k:
+            value = str(winreg.QueryValueEx(k, "Runner")[0]).strip().lower()
+            return value if value in ("conpty", "pipe") else "conpty"
+    except OSError:
+        return "conpty"
 
 
 def install_dir():
@@ -48,31 +75,41 @@ def kill_tree(pid):
 class ConPtyRunner:
     """OpenConnect num console virtual: ele ve um terminal de verdade."""
 
-    def __init__(self, argv, on_output, on_exit):
+    def __init__(self, argv, on_output, on_exit, log=file_log):
         from winpty import PtyProcess  # pywinpty
 
         self.on_output = on_output
         self.on_exit = on_exit
+        self.log = log
         self.proc = PtyProcess.spawn(argv, cwd=os.path.dirname(argv[0]), dimensions=(40, 400))
+        self.log(f"conpty: iniciado pid={self.proc.pid}")
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
+        chunks = 0
         while True:
             try:
                 data = self.proc.read(4096)
             except EOFError:
+                self.log("conpty: fim da saida (EOF)")
                 break
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                self.log(f"conpty: erro lendo: {e!r}")
                 break
             if data:
+                chunks += 1
+                if chunks <= 40:
+                    self.log(f"conpty: saida {data[:300]!r}")
                 self.on_output(core.strip_ansi(data))
             elif not self.proc.isalive():
                 break
         code = None
         try:
             code = self.proc.wait()
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            self.log(f"conpty: erro no wait: {e!r}")
             code = getattr(self.proc, "exitstatus", None)
+        self.log(f"conpty: terminou codigo={code!r}")
         self.on_exit(code if isinstance(code, int) else -1)
 
     def write(self, text):
@@ -83,6 +120,7 @@ class ConPtyRunner:
         self.proc.write("\x03")
 
     def kill(self):
+        self.log("conpty: encerrando")
         try:
             kill_tree(self.proc.pid)
         finally:
@@ -90,6 +128,62 @@ class ConPtyRunner:
                 self.proc.terminate(force=True)
             except Exception:  # noqa: BLE001
                 pass
+
+
+class PipeRunner:
+    """OpenConnect com entrada/saida por pipes comuns (sem console virtual).
+
+    O OpenConnect le a senha/token da entrada padrao quando ela nao e um
+    console. Sem console nao ha Ctrl+C: "interromper" encerra o processo
+    (no Windows o adaptador Wintun some junto, levando rotas e DNS).
+    """
+
+    def __init__(self, argv, on_output, on_exit, log=file_log):
+        self.on_output = on_output
+        self.on_exit = on_exit
+        self.log = log
+        self.proc = subprocess.Popen(
+            argv, cwd=os.path.dirname(argv[0]), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+            creationflags=CREATE_NO_WINDOW)
+        self.log(f"pipe: iniciado pid={self.proc.pid}")
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        chunks = 0
+        while True:
+            try:
+                data = self.proc.stdout.read(4096)
+            except OSError as e:
+                self.log(f"pipe: erro lendo: {e!r}")
+                break
+            if not data:
+                break
+            chunks += 1
+            if chunks <= 40:
+                self.log(f"pipe: saida {data[:300]!r}")
+            self.on_output(data.decode("utf-8", errors="replace"))
+        code = self.proc.wait()
+        self.log(f"pipe: terminou codigo={code!r}")
+        self.on_exit(code)
+
+    def write(self, text):
+        self.proc.stdin.write(text.encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def interrupt(self):
+        self.kill()
+
+    def kill(self):
+        self.log("pipe: encerrando")
+        kill_tree(self.proc.pid)
+
+
+def make_runner(argv, on_output, on_exit):
+    kind = runner_kind()
+    file_log(f"runner={kind} argv={argv[1:3]} ...")
+    cls = PipeRunner if kind == "pipe" else ConPtyRunner
+    return cls(argv, on_output, on_exit)
 
 
 class Server:
@@ -135,7 +229,7 @@ class Server:
             except pipe.PipeClosed:
                 pass
 
-        self.svc = ServiceCore(ConPtyRunner, send, openconnect_exe(), log=self.log)
+        self.svc = ServiceCore(make_runner, send, openconnect_exe(), log=file_log)
         reader = LineReader()
         try:
             while not self.stopping():
@@ -173,10 +267,12 @@ class VerkomVPNService(win32serviceutil.ServiceFramework):
 
     def SvcDoRun(self):
         servicemanager.LogInfoMsg("VerkomVPN: serviço iniciado")
+        file_log(f"servico iniciado; runner={runner_kind()}; openconnect={openconnect_exe()}")
         try:
             self.server.run()
         except Exception as e:  # noqa: BLE001
             servicemanager.LogErrorMsg(f"VerkomVPN: erro no serviço: {e!r}")
+            file_log(f"erro no servico: {e!r}")
             raise
 
 

@@ -48,6 +48,8 @@ def exchange(msg, until, timeout=90):
 
 
 def main():
+    label = sys.argv[1] if len(sys.argv) > 1 else "padrao"
+    print(f"===== e2e ({label}) =====")
     pong = exchange({"op": "ping"}, lambda m: m.get("ev") == "pong")[-1]
     print("ping:", pong)
     assert pong["running"] is False
@@ -60,12 +62,12 @@ def main():
     msgs = exchange({"op": "connect", "host": "127.0.0.1", "port": 9, "user": "teste",
                      "cert": PIN}, lambda m: m.get("ev") == "exit")
     out = "".join(m.get("text", "") for m in msgs if m.get("ev") == "output")
-    print("---- saida do OpenConnect (via servico/ConPTY) ----")
+    print(f"---- saida do OpenConnect ({label}) ----")
     print(out.strip())
     print("---- codigo de saida:", msgs[-1].get("code"))
     assert "127.0.0.1" in out, "o OpenConnect nao produziu a saida esperada"
     assert "\x1b" not in out, "sobraram codigos de terminal na saida"
-    print("e2e ok")
+    print(f"e2e ok ({label})")
 
 
 if __name__ == "__main__":
