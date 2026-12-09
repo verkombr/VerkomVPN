@@ -40,6 +40,31 @@ primeiro, para o logout limpo restaurar rotas e DNS.
 - `~/.config/verkomvpn/config.json` tem permissão `600` e contém conexões e
   certificados, mas nenhuma senha.
 
+## Windows
+
+A mesma separação, com um serviço do Windows no lugar do helper:
+
+```
+VerkomVPN.exe (usuário)
+   └─ named pipe \\.\pipe\VerkomVPN  (só usuários logados na máquina; sem rede)
+        └─ serviço VerkomVPN (LocalSystem)
+             └─ openconnect.exe --protocol=fortinet HOST:PORTA --user USUÁRIO
+                    --servercert pin-sha256:… --reconnect-timeout 30   (num ConPTY)
+```
+
+- O serviço aceita só `connect` (host, porta, usuário e pin validados), `input`
+  (texto digitável, sem caracteres de controle), `stop` e `ping`. O comando do
+  OpenConnect é fixo.
+- O OpenConnect, o `vpnc-script-win.js` e o `wintun.dll` ficam em
+  `Program Files\VerkomVPN\openconnect`, onde só administradores escrevem.
+- Senhas ficam no Gerenciador de Credenciais do Windows, por usuário.
+- Se o app fechar ou cair, o serviço derruba o túnel.
+- **Limitação conhecida:** o app ainda não confere a identidade de quem atende
+  o pipe. O serviço cria o pipe ao iniciar com o Windows e não deixa outro
+  processo criar o mesmo nome; mas, com o serviço parado, um programa local
+  poderia se passar por ele. Verificar o processo do servidor do pipe está
+  nos próximos passos.
+
 ## Reportar uma vulnerabilidade
 
 Não abra issue pública. Use **Security → Report a vulnerability** no GitHub

@@ -1,0 +1,321 @@
+"""Servico do Windows (LocalSystem) que inicia o OpenConnect.
+
+Faz o papel do verkomvpn-helper do Linux: o app roda como usuario comum e
+pede a conexao por um named pipe; o servico valida os 4 valores (host, porta,
+usuario, certificado), monta sempre o mesmo comando e roda o OpenConnect num
+console virtual (ConPTY), repassando a saida e a senha/token.
+
+Linha de comando (o instalador usa):
+    VerkomVPN-Service.exe --install     registra (inicio automatico) e inicia
+    VerkomVPN-Service.exe --stop        para (antes de atualizar)
+    VerkomVPN-Service.exe --uninstall   para e remove
+    VerkomVPN-Service.exe --selftest    usado pelo CI
+"""
+import os
+import subprocess
+import sys
+import threading
+
+import pywintypes
+import servicemanager
+import win32event
+import win32service
+import win32serviceutil
+
+from .. import core
+from ..protocol import LineReader, ProtocolError, encode
+from ..servicecore import ServiceCore
+from . import pipe
+
+SERVICE_NAME = "VerkomVPN"
+CREATE_NO_WINDOW = 0x08000000
+
+
+def install_dir():
+    # {app}\service\VerkomVPN-Service.exe -> {app}
+    return os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+
+
+def openconnect_exe():
+    return os.path.join(install_dir(), "openconnect", "openconnect.exe")
+
+
+def kill_tree(pid):
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                   capture_output=True, creationflags=CREATE_NO_WINDOW, check=False)
+
+
+class ConPtyRunner:
+    """OpenConnect num console virtual: ele ve um terminal de verdade."""
+
+    def __init__(self, argv, on_output, on_exit):
+        from winpty import PtyProcess  # pywinpty
+
+        self.on_output = on_output
+        self.on_exit = on_exit
+        self.proc = PtyProcess.spawn(argv, cwd=os.path.dirname(argv[0]), dimensions=(40, 400))
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        while True:
+            try:
+                data = self.proc.read(4096)
+            except EOFError:
+                break
+            except Exception:  # noqa: BLE001
+                break
+            if data:
+                self.on_output(core.strip_ansi(data))
+            elif not self.proc.isalive():
+                break
+        code = None
+        try:
+            code = self.proc.wait()
+        except Exception:  # noqa: BLE001
+            code = getattr(self.proc, "exitstatus", None)
+        self.on_exit(code if isinstance(code, int) else -1)
+
+    def write(self, text):
+        # no console, Enter e "\r"
+        self.proc.write(text.replace("\n", "\r"))
+
+    def interrupt(self):
+        self.proc.write("\x03")
+
+    def kill(self):
+        try:
+            kill_tree(self.proc.pid)
+        finally:
+            try:
+                self.proc.terminate(force=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+class Server:
+    """Atende um app por vez ate o servico parar."""
+
+    def __init__(self, log=lambda m: None):
+        self.log = log
+        self.stop_event = win32event.CreateEvent(None, True, False, None)
+        self.handle = None
+        self.svc = None
+
+    def stop(self):
+        win32event.SetEvent(self.stop_event)
+        if self.handle is not None:
+            try:
+                import win32file
+                win32file.CancelIoEx(self.handle, None)   # destrava a leitura atual
+            except Exception:  # noqa: BLE001
+                pass
+
+    def stopping(self):
+        return win32event.WaitForSingleObject(self.stop_event, 0) == win32event.WAIT_OBJECT_0
+
+    def run(self):
+        self.handle = pipe.create_server()
+        try:
+            while not self.stopping():
+                if not pipe.wait_client(self.handle, self.stop_event):
+                    break
+                self._serve_client()
+                pipe.disconnect_client(self.handle)
+        finally:
+            import win32file
+            win32file.CloseHandle(self.handle)
+            self.handle = None
+
+    def _serve_client(self):
+        conn = pipe.OverlappedPipe(self.handle)
+
+        def send(msg):
+            try:
+                conn.write(encode(msg))
+            except pipe.PipeClosed:
+                pass
+
+        self.svc = ServiceCore(ConPtyRunner, send, openconnect_exe(), log=self.log)
+        reader = LineReader()
+        try:
+            while not self.stopping():
+                data = conn.read()
+                if not data:
+                    break
+                try:
+                    for msg in reader.feed(data):
+                        self.svc.handle(msg)
+                except ProtocolError as e:
+                    send({"ev": "error", "msg": str(e)})
+                    break
+        finally:
+            # app fechou, caiu ou o servico esta parando: nenhum tunel fica sem dono
+            if self.stopping():
+                self.svc.stop(force=True)
+            else:
+                self.svc.client_gone()
+            self.svc = None
+
+
+class VerkomVPNService(win32serviceutil.ServiceFramework):
+    _svc_name_ = SERVICE_NAME
+    _svc_display_name_ = "VerkomVPN"
+    _svc_description_ = ("Inicia os túneis VPN do VerkomVPN (OpenConnect) com privilégio "
+                         "de sistema. Só aceita pedidos de usuários logados na máquina.")
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.server = Server(log=servicemanager.LogInfoMsg)
+
+    def SvcStop(self):
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        self.server.stop()
+
+    def SvcDoRun(self):
+        servicemanager.LogInfoMsg("VerkomVPN: serviço iniciado")
+        try:
+            self.server.run()
+        except Exception as e:  # noqa: BLE001
+            servicemanager.LogErrorMsg(f"VerkomVPN: erro no serviço: {e!r}")
+            raise
+
+
+def selftest():
+    """Usado pelo CI: confere dependencias, pipe e console virtual."""
+    import pywintypes  # noqa: F401
+    from winpty import PtyProcess
+
+    stop = win32event.CreateEvent(None, True, False, None)
+    h = pipe.create_server()
+    results = {}
+
+    def server():
+        if pipe.wait_client(h, stop):
+            conn = pipe.OverlappedPipe(h)
+            data = conn.read()
+            results["got"] = data
+            conn.write(b"pong\n")
+
+    t = threading.Thread(target=server, daemon=True)
+    t.start()
+    client = pipe.connect_client()
+    client.write(b"ping\n")
+    results["reply"] = client.read()
+    t.join(5)
+    client.close()
+    assert results.get("got") == b"ping\n", results
+    assert results.get("reply") == b"pong\n", results
+
+    p = PtyProcess.spawn(["cmd.exe", "/c", "echo VERKOM_OK"], dimensions=(40, 400))
+    out = ""
+    while True:
+        try:
+            out += p.read(4096)
+        except EOFError:
+            break
+        if not p.isalive() and "VERKOM_OK" in core.strip_ansi(out):
+            break
+    assert "VERKOM_OK" in core.strip_ansi(out), repr(out)
+    print("selftest ok: pipe + ConPTY")
+    return 0
+
+
+# ------------------------------------------------- registro do servico ----
+ERROR_SERVICE_ALREADY_RUNNING = 1056
+ERROR_SERVICE_DOES_NOT_EXIST = 1060
+ERROR_SERVICE_NOT_ACTIVE = 1062
+
+
+def _open_scm():
+    return win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ALL_ACCESS)
+
+
+def _wait_status(h, wanted, timeout=20):
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if win32service.QueryServiceStatus(h)[1] == wanted:
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def install():
+    exe = f'"{os.path.abspath(sys.executable)}"'
+    scm = _open_scm()
+    try:
+        try:
+            h = win32service.OpenService(scm, SERVICE_NAME, win32service.SERVICE_ALL_ACCESS)
+            win32service.ChangeServiceConfig(
+                h, win32service.SERVICE_WIN32_OWN_PROCESS, win32service.SERVICE_AUTO_START,
+                win32service.SERVICE_ERROR_NORMAL, exe, None, 0, None, None, None,
+                VerkomVPNService._svc_display_name_)
+        except pywintypes.error as e:
+            if e.winerror != ERROR_SERVICE_DOES_NOT_EXIST:
+                raise
+            h = win32service.CreateService(
+                scm, SERVICE_NAME, VerkomVPNService._svc_display_name_,
+                win32service.SERVICE_ALL_ACCESS, win32service.SERVICE_WIN32_OWN_PROCESS,
+                win32service.SERVICE_AUTO_START, win32service.SERVICE_ERROR_NORMAL,
+                exe, None, 0, None, None, None)
+        try:
+            win32service.ChangeServiceConfig2(h, win32service.SERVICE_CONFIG_DESCRIPTION,
+                                              VerkomVPNService._svc_description_)
+            win32service.ChangeServiceConfig2(h, win32service.SERVICE_CONFIG_FAILURE_ACTIONS, {
+                "ResetPeriod": 86400, "RebootMsg": None, "Command": None,
+                "Actions": [(win32service.SC_ACTION_RESTART, 5000)] * 3})
+        except pywintypes.error:
+            pass  # descricao/reinicio automatico sao extras
+        try:
+            win32service.StartService(h, None)
+        except pywintypes.error as e:
+            if e.winerror != ERROR_SERVICE_ALREADY_RUNNING:
+                raise
+        _wait_status(h, win32service.SERVICE_RUNNING)
+        win32service.CloseServiceHandle(h)
+    finally:
+        win32service.CloseServiceHandle(scm)
+    print("Serviço VerkomVPN instalado e iniciado.")
+    return 0
+
+
+def stop(remove=False):
+    scm = _open_scm()
+    try:
+        try:
+            h = win32service.OpenService(scm, SERVICE_NAME, win32service.SERVICE_ALL_ACCESS)
+        except pywintypes.error as e:
+            if e.winerror == ERROR_SERVICE_DOES_NOT_EXIST:
+                return 0
+            raise
+        try:
+            win32service.ControlService(h, win32service.SERVICE_CONTROL_STOP)
+        except pywintypes.error as e:
+            if e.winerror != ERROR_SERVICE_NOT_ACTIVE:
+                raise
+        _wait_status(h, win32service.SERVICE_STOPPED)
+        if remove:
+            win32service.DeleteService(h)
+        win32service.CloseServiceHandle(h)
+    finally:
+        win32service.CloseServiceHandle(scm)
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv if argv is None else argv)
+    if "--selftest" in argv:
+        return selftest()
+    if "--install" in argv:
+        return install()
+    if "--stop" in argv:
+        return stop()
+    if "--uninstall" in argv:
+        return stop(remove=True)
+    if len(argv) == 1:
+        servicemanager.Initialize()
+        servicemanager.PrepareToHostSingle(VerkomVPNService)
+        servicemanager.StartServiceCtrlDispatcher()
+        return 0
+    win32serviceutil.HandleCommandLine(VerkomVPNService, argv=argv)
+    return 0

@@ -22,7 +22,7 @@ mkdir -p "$STAGE/DEBIAN" dist
 install -Dm755 "$LNX/verkomvpn"        "$STAGE/usr/bin/verkomvpn"
 install -Dm755 "$LNX/verkomvpn-helper" "$STAGE/usr/lib/verkomvpn/verkomvpn-helper"
 mkdir -p "$STAGE/usr/lib/verkomvpn"
-(cd src && find verkomvpn -name '*.py' -print0 | while IFS= read -r -d '' f; do
+(cd src && find verkomvpn -name '*.py' -not -path 'verkomvpn/windows/*' -print0 | while IFS= read -r -d '' f; do
     install -Dm644 "$f" "$ROOT/$STAGE/usr/lib/verkomvpn/$f"
 done)
 

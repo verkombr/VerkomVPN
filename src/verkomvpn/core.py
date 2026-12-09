@@ -251,6 +251,18 @@ def is_connected_line(line):
     return any(m in low for m in CONNECTED_MARKERS)
 
 
+# ----------------------------------------------------------- terminal ------
+_ANSI_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"          # CSI: cores, cursor, limpar linha
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"   # OSC: titulo da janela etc.
+    r"|\x1b[@-Z\\-_]")                  # ESC de 2 bytes
+
+
+def strip_ansi(text):
+    """Remove sequencias de controle de terminal (o ConPTY do Windows as gera)."""
+    return _ANSI_RE.sub("", text)
+
+
 # --------------------------------------------------- decisao de failover ----
 def decide_after_exit(*, was_up, persistent, ever_connected, auth_failed,
                       otp_prompted, more_links):

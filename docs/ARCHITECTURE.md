@@ -6,6 +6,16 @@ VerkomVPN/
 │   ├── __init__.py        versão, nome e ID do app
 │   ├── __main__.py        python -m verkomvpn → escolhe a interface da plataforma
 │   ├── core.py            lógica independente de plataforma (só biblioteca padrão)
+│   ├── session.py         sessão de conexão (failover, token, encerrar) sem interface
+│   ├── protocol.py        mensagens app ↔ serviço (Windows) e validação
+│   ├── servicecore.py     lógica do serviço privilegiado, sem Windows
+│   ├── windows/
+│   │   ├── app.py         janela Qt (PySide6), bandeja, token
+│   │   ├── client.py      backend da sessão: fala com o serviço pelo pipe
+│   │   ├── service.py     serviço do Windows + OpenConnect no ConPTY
+│   │   ├── pipe.py        named pipe com I/O sobreposto e ACL
+│   │   ├── secrets.py     Gerenciador de Credenciais
+│   │   └── autostart.py   iniciar com o Windows
 │   └── linux/
 │       ├── app.py         janela GTK4, sessão de conexão, token, autostart
 │       ├── tray.py        ícone na barra (StatusNotifierItem + dbusmenu via D-Bus)
@@ -14,7 +24,7 @@ VerkomVPN/
 │       └── paths.py       caminhos de ícones e do helper
 ├── packaging/
 │   ├── linux/             helper root, polkit, .desktop, lançador, metadados .deb
-│   ├── windows/           planejamento
+│   ├── windows/           build.ps1, instalador (Inno Setup), teste e2e do serviço
 │   └── macos/             planejamento
 ├── assets/                logo e ícones (app + estados da barra)
 ├── scripts/build-deb.sh   monta o .deb com dpkg-deb

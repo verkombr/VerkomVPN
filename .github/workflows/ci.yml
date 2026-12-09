@@ -39,7 +39,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Baixar o codigo
         env:
@@ -59,8 +59,62 @@ jobs:
         with:
           name: verkomvpn-deb
           path: dist/*.deb
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Baixar o codigo
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-openconnect
+      - name: Dependencias Python
+        run: python -m pip install --upgrade pip pyside6 pywin32 pywinpty pyinstaller
+      - name: Testes (logica comum + cliente do servico)
+        run: python -m unittest tests.test_core tests.test_session tests.test_service tests.test_win_client -v
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Gerar instalador (com teste de ponta a ponta do servico)
+        run: .\packaging\windows\build.ps1 -Msys2Root "${{ steps.msys2.outputs.msys2-location }}" -E2E
+      - uses: actions/upload-artifact@v6
+        with:
+          name: verkomvpn-windows
+          path: dist/*.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [deb, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Notas da versao (CHANGELOG.md)
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           ver="${GITHUB_REF_NAME#v}"
           awk -v v="$ver" '
@@ -71,6 +125,12 @@ jobs:
 
           ## Instalação
 
+          **Windows 10/11:** baixe o `VerkomVPN-Setup-*.exe` e execute. Como o
+          instalador ainda não é assinado, o Windows pode mostrar "O Windows protegeu
+          o seu computador": clique em **Mais informações → Executar assim mesmo**.
+
+          **Ubuntu/Debian:**
+
           ```bash
           sudo apt install ./verkomvpn_*_all.deb
           ```
@@ -78,10 +138,12 @@ jobs:
           Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar.
           EOF
           cat release-notes.md
+          ls -la dist
       - name: Publicar na Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.deb
+          files: |
+            dist/*.deb
+            dist/*.exe
           body_path: release-notes.md
           make_latest: true

@@ -35,16 +35,31 @@ um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 |---|---|
 | Linux (Ubuntu/Debian, `.deb`) | ✅ suportado |
 | Linux (Fedora, Arch, Flatpak) | planejado, veja [`packaging/linux`](packaging/linux) |
-| Windows | planejado, veja [`packaging/windows`](packaging/windows) |
+| Windows 10/11 (instalador `.exe`) | ✅ suportado (novo, em testes) |
 | macOS | planejado, veja [`packaging/macos`](packaging/macos) |
 
 ## Instalação
 
 <p align="center">
-  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/verkomvpn_latest_all.deb"><b>⬇️ Baixar a versão mais recente (.deb)</b></a>
+  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/VerkomVPN-Setup-latest.exe"><b>⬇️ Windows (.exe)</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/verkomvpn_latest_all.deb"><b>⬇️ Ubuntu/Debian (.deb)</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/verkombr/VerkomVPN/releases">Todas as versões</a>
 </p>
+
+### Windows 10/11
+
+Baixe o `VerkomVPN-Setup-latest.exe` e execute. O instalador coloca tudo o que
+é preciso (app, OpenConnect, Wintun e o serviço VerkomVPN) e pede a permissão de
+administrador **uma vez**; depois disso, conectar não pede mais nada.
+
+Como o instalador ainda não é assinado, o Windows pode mostrar *"O Windows
+protegeu o seu computador"*: clique em **Mais informações → Executar assim mesmo**.
+
+Requer Windows 10 versão 1809 ou mais nova (64 bits).
+
+### Ubuntu / Debian
 
 Ubuntu 24.04 ou mais novo, ou Debian 13 ou mais novo (precisa do GTK 4.10+).
 

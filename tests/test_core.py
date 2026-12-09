@@ -142,7 +142,8 @@ class ConfigTests(unittest.TestCase):
             cfg = core.Config(path).load()
             cfg.profiles["Cliente"] = {"gateways": ["a:443"], "user": "u"}
             cfg.save()
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            if sys.platform != "win32":  # no Windows a protecao e pela pasta do usuario
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
             again = core.Config(path).load()
             self.assertEqual(again.profiles["Cliente"]["gateways"], ["a:443"])
             self.assertEqual(again.certs, {})

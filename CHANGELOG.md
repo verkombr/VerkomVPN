@@ -3,6 +3,22 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.4.0] - 2026-12-09
+
+### Adicionado
+- **Versão para Windows 10/11** (`VerkomVPN-Setup-*.exe`): instalador único com
+  o app, o OpenConnect, o Wintun e um serviço do Windows que inicia o túnel com
+  privilégio (o usuário não precisa ser administrador para conectar).
+  - Mesmas funções do Linux: lista de conexões, failover, token, conexão
+    persistente, importação do backup do FortiClient, ícone na bandeja com
+    "Conectar a…", iniciar com o Windows.
+  - Senhas no Gerenciador de Credenciais do Windows.
+  - O OpenConnect roda num console virtual (ConPTY), como num terminal.
+- `session.py`, `protocol.py` e `servicecore.py`: lógica de sessão e do
+  serviço independente de plataforma, com testes.
+- CI gera o instalador no Windows e roda um teste de ponta a ponta do serviço
+  instalado (pipe, recusa de opções maliciosas, OpenConnect como SYSTEM).
+
 ## [0.3.1] - 2026-12-09
 
 ### Corrigido
