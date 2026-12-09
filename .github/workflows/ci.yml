@@ -77,12 +77,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # so e usado se o instalador oficial do OpenConnect estiver indisponivel
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          install: mingw-w64-x86_64-openconnect
       - name: Dependencias Python
         run: python -m pip install --upgrade pip pyside6 pywin32 pywinpty pyinstaller
       - name: Testes (logica comum + cliente do servico)

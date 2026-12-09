@@ -4,9 +4,12 @@ O CI (`.github/workflows/ci.yml`, job `windows`) gera `dist/VerkomVPN-Setup-<ver
 com `build.ps1`:
 
 1. **PyInstaller**: `VerkomVPN.exe` (app Qt) e `VerkomVPN-Service.exe` (serviço).
-2. **OpenConnect** do MSYS2 (`mingw-w64-x86_64-openconnect`) com todas as DLLs
-   (`collect-openconnect.sh`), o `vpnc-script-win.js` e o **Wintun** oficial
-   (DLL assinada, conferida pelo SHA-256 publicado em wintun.net).
+2. **OpenConnect** do instalador oficial gerado pelo CI do projeto
+   ([packages.html](https://www.infradead.org/openconnect/packages.html)), aberto
+   com 7-Zip; se estiver indisponível, do MSYS2 (UCRT64/MINGW64,
+   `collect-openconnect.sh`). O hash do instalador usado fica no log. Junto vão o
+   `vpnc-script-win.js` e o **Wintun** oficial (DLL assinada, conferida pelo
+   SHA-256 publicado em wintun.net).
 3. **Autotestes**: o app monta a janela sem tela; o serviço testa o pipe e o ConPTY.
 4. **Teste de ponta a ponta** (`e2e_service.py`, opção `-E2E`): instala o serviço,
    faz ping, confirma que opções maliciosas são recusadas e roda o OpenConnect
@@ -23,12 +26,11 @@ openconnect\                    openconnect.exe, DLLs, vpnc-script-win.js, wintu
 licenses\                       licenças de terceiros
 ```
 
-Gerar localmente (PowerShell, num Windows com Python 3.12, MSYS2 e Inno Setup 6):
+Gerar localmente (PowerShell 7, num Windows com Python 3.12, 7-Zip e Inno Setup 6):
 
 ```powershell
 pip install pyside6 pywin32 pywinpty pyinstaller
-C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm mingw-w64-x86_64-openconnect"
-.\packaging\windows\build.ps1 -Msys2Root C:\msys64
+.\packaging\windows\build.ps1
 ```
 
 ## Próximos passos

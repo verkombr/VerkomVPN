@@ -3,7 +3,7 @@
 
   Requisitos (o CI do GitHub ja prepara tudo):
     - Python 3.12 com: pip install pyside6 pywin32 pywinpty pyinstaller
-    - MSYS2 com: pacman -S mingw-w64-x86_64-openconnect
+    - Internet (instalador oficial do OpenConnect) ou MSYS2 como alternativa
     - Inno Setup 6
 
   Uso:
@@ -42,10 +42,37 @@ python -m PyInstaller @pyi --console --name VerkomVPN-Service `
 Check "PyInstaller (servico)"
 
 # ---------------------------------------------------------------- 2. OpenConnect
+# Fonte principal: instalador oficial gerado pelo CI do projeto OpenConnect
+# (https://www.infradead.org/openconnect/packages.html). Alternativa: MSYS2.
 $oc = Join-Path $Stage "openconnect"
-$env:MSYSTEM = "MINGW64"; $env:CHERE_INVOKING = "1"
-& "$Msys2Root\usr\bin\bash.exe" -l "$Root\packaging\windows\collect-openconnect.sh" $oc
-Check "coleta do OpenConnect"
+New-Item -ItemType Directory -Force $oc | Out-Null
+$OfficialUrl = "https://gitlab.com/openconnect/openconnect/-/jobs/artifacts/master/raw/openconnect-installer-MinGW64-GnuTLS.exe?job=MinGW64/GnuTLS"
+$got = $false
+try {
+    $inst = Join-Path $Build "openconnect-installer.exe"
+    Invoke-WebRequest $OfficialUrl -OutFile $inst
+    Write-Host ("instalador oficial do OpenConnect, sha256: " + (Get-FileHash $inst).Hash)
+    $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $sevenZip) { throw "7-Zip nao encontrado" }
+    $x = Join-Path $Build "openconnect-extract"
+    & $sevenZip x -y "-o$x" $inst | Out-Null
+    Check "extracao do instalador do OpenConnect"
+    $exe = Get-ChildItem $x -Recurse -Filter "openconnect.exe" | Select-Object -First 1
+    if (-not $exe) { throw "openconnect.exe nao encontrado no instalador oficial" }
+    Get-ChildItem $exe.DirectoryName -File |
+        Where-Object { $_.Extension -in ".exe", ".dll", ".js" -and $_.Name -notlike "uninst*" } |
+        Copy-Item -Destination $oc
+    $got = $true
+} catch {
+    Write-Host "instalador oficial indisponivel ($_); tentando o MSYS2"
+}
+if (-not $got) {
+    $env:CHERE_INVOKING = "1"
+    & "$Msys2Root\usr\bin\bash.exe" -l "$Root\packaging\windows\collect-openconnect.sh" $oc
+    Check "coleta do OpenConnect pelo MSYS2"
+}
+Get-ChildItem $oc | Format-Table Name, Length
 
 if (-not (Test-Path "$oc\vpnc-script-win.js")) {
     Write-Host "vpnc-script-win.js nao veio no MSYS2; baixando do projeto oficial"
@@ -76,7 +103,7 @@ Copy-Item "$Build\wintun\wintun\LICENSE.txt" "$Stage\licenses\Wintun-LICENSE.txt
 if (Test-Path "$Root\LICENSE") { Copy-Item "$Root\LICENSE" "$Stage\licenses\VerkomVPN-LICENSE.txt" }
 Set-Content "$Stage\licenses\OpenConnect.txt" @"
 OpenConnect (https://www.infradead.org/openconnect/) - LGPL-2.1.
-Binarios do projeto MSYS2 (https://packages.msys2.org/), sem modificacoes.
+Binarios do instalador oficial do projeto (CI do GitLab) ou do MSYS2, sem modificacoes.
 Codigo-fonte: https://gitlab.com/openconnect/openconnect
 vpnc-script-win.js: https://gitlab.com/openconnect/vpnc-scripts (GPL-2.0)
 "@
