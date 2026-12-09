@@ -6,11 +6,30 @@ on:
     tags: ["v*"]
   pull_request:
 
+# O repositorio usa o formato SHA-256 do Git. Em vez do actions/checkout,
+# o codigo e baixado com git direto, detectando o formato pelo tamanho do
+# ID do commit (40 = SHA-1, 64 = SHA-256).
+env:
+  CHECKOUT: |
+    fmt=sha1; [ ${#GITHUB_SHA} -eq 64 ] && fmt=sha256
+    echo "Formato do repositorio: $fmt"
+    git init -q --object-format="$fmt" .
+    git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+    auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+    git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+    git checkout -q FETCH_HEAD
+    git log -1 --format='Commit %H - %s'
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
       - name: Testes
         run: python3 -m unittest discover -s tests -v
       - name: Sintaxe
@@ -22,14 +41,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
       - name: Versao da tag confere com o codigo
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           code="$(python3 -c 'import sys; sys.path.insert(0, "src"); import verkomvpn; print(verkomvpn.__version__)')"
           test "v$code" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != versao $code"; exit 1; }
       - name: Gerar .deb
-        run: scripts/build-deb.sh
+        run: bash scripts/build-deb.sh
       - uses: actions/upload-artifact@v4
         with:
           name: verkomvpn-deb

@@ -10,7 +10,7 @@ test:
 	python3 -m unittest discover -s tests -v
 
 deb:
-	scripts/build-deb.sh
+	bash scripts/build-deb.sh
 
 install: deb
 	sudo apt install ./$(DEB)
