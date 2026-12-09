@@ -31,11 +31,23 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(core.classify_prompt("VPN account password: "), "password")
         self.assertEqual(core.classify_prompt("Two-factor authentication token: "), "otp")
         self.assertIsNone(core.classify_prompt("INFO:   Connected to gateway."))
+        # openconnect
+        self.assertEqual(core.classify_prompt("Password: "), "password")
+        self.assertEqual(core.classify_prompt("Code: "), "otp")
+        self.assertEqual(core.classify_prompt(
+            "Enter 'yes' to accept, 'no' to abort; anything else to view: "), "cert")
+
+    def test_connected(self):
+        self.assertTrue(core.is_connected_line("INFO:   Tunnel is up and running."))
+        self.assertTrue(core.is_connected_line(
+            "Configured as 10.212.134.200, with SSL disconnected and DTLS established"))
+        self.assertFalse(core.is_connected_line("Got Legacy IP address 10.212.134.200"))
 
     def test_auth_failure(self):
         self.assertTrue(core.is_auth_failure("ERROR:  Could not authenticate to gateway."))
         self.assertTrue(core.is_auth_failure("Error executing command as another user: "
                                              "Not authorized"))
+        self.assertTrue(core.is_auth_failure("Login failed."))
         self.assertFalse(core.is_auth_failure("INFO:   Tunnel is up and running."))
 
 
@@ -74,12 +86,53 @@ class FailoverDecisionTests(unittest.TestCase):
         self.assertEqual(self.d(persistent=True), ("stop", "failed"))
 
 
+DATA = os.path.join(os.path.dirname(__file__), "data")
+
+# referencias geradas com:
+#   openssl x509 -pubkey -noout | openssl pkey -pubin -outform der
+#     | openssl dgst -sha256 -binary | base64
+#   openssl x509 -outform der | sha256sum
+CERTS = {
+    "cert-rsa.der": ("pin-sha256:KsTuHecy4TirHk26zhM3BKpllxUdFmTJzVactXhhwXE=",
+                     "2d00b989a21de1fa5bf8eff7a928656502f609220b10e00037888a15ba0a2bc7"),
+    "cert-ec.der": ("pin-sha256:bT4ZaaOMb+tCxKQi11NqcMPJ6pNmJhH1e9rhQqOaDXI=",
+                    "b2a1d5c836f81f9d7204e8f9ea5ddd3c15f2ed08ee5956964e52ca7a4d1f02b9"),
+}
+
+
+class CertHashTests(unittest.TestCase):
+    def test_spki_pin_and_sha256_match_openssl(self):
+        for name, (pin, sha) in CERTS.items():
+            with open(os.path.join(DATA, name), "rb") as f:
+                der = f.read()
+            self.assertEqual(core.cert_spki_pin(der), pin, name)
+            self.assertTrue(core.PIN_RE.match(pin))
+            self.assertEqual(core.cert_sha256(der), sha, name)
+
+    def test_garbage_rejected(self):
+        for bad in (b"", b"\x30\x02\x30", b"\x04\x03abc"):
+            with self.assertRaises((ValueError, IndexError)):
+                core.cert_spki_pin(bad)
+
+
 class CertPinTests(unittest.TestCase):
     def test_pin(self):
         certs = {"a:443": "x" * 64}
         self.assertEqual(core.check_pin(certs, "b:443", "y" * 64), "new")
         self.assertEqual(core.check_pin(certs, "a:443", "x" * 64), "ok")
         self.assertEqual(core.check_pin(certs, "a:443", "y" * 64), "changed")
+
+
+class EngineTests(unittest.TestCase):
+    def test_engine_resolution(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = core.Config(os.path.join(d, "c.json")).load()
+            self.assertEqual(cfg.default_engine(), "openconnect")
+            self.assertEqual(cfg.engine_for({}), "openconnect")
+            self.assertEqual(cfg.engine_for({"engine": "openfortivpn"}), "openfortivpn")
+            cfg.data["default_engine"] = "openfortivpn"
+            self.assertEqual(cfg.engine_for({}), "openfortivpn")
+            self.assertEqual(cfg.engine_for({"engine": "lixo"}), "openfortivpn")
 
 
 class ConfigTests(unittest.TestCase):

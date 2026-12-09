@@ -14,6 +14,6 @@ O `.deb` é gerado por `scripts/build-deb.sh`.
 ## Próximos formatos
 
 - **RPM (Fedora/openSUSE)**: mesmos arquivos. Dependências: `python3-gobject`,
-  `gtk4`, `libsecret`, `openfortivpn`, `polkit`.
+  `gtk4`, `libsecret`, `openconnect`, `polkit`.
 - **Arch (AUR)**: um `PKGBUILD` que reaproveita o layout do `.deb`.
 - **Flatpak**: não recomendado. O túnel precisa de root fora do sandbox.

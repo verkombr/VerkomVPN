@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.deb
+.venv/
+.idea/
+.vscode/
+# nunca versionar configuracoes pessoais / backups do FortiClient
+config.json
+*.conf

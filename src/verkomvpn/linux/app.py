@@ -14,8 +14,9 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, APP_NAME, __version__  # noqa: E402
-from ..core import (OFFLINE_RETRY, USER_RE, Config, check_pin, classify_prompt,  # noqa: E402
-                    decide_after_exit, get_cert_sha256, is_auth_failure,
+from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, cert_sha256, cert_spki_pin,
+                    get_server_cert, is_connected_line, USER_RE, Config, check_pin, classify_prompt,  # noqa: E402
+                    decide_after_exit, is_auth_failure,
                     merge_profiles, parse_forticlient_backup, parse_gateway_list,
                     split_gw, valid_gw)
 from . import backend  # noqa: E402
@@ -64,6 +65,10 @@ class VpnWindow(Gtk.ApplicationWindow):
                               tooltip_text="Importar backup do FortiClient…")
         open_btn.connect("clicked", self._on_open_backup)
         menu = Gio.Menu()
+        engines_menu = Gio.Menu()
+        for e in ENGINES:
+            engines_menu.append(ENGINE_LABELS[e], f"win.default-engine::{e}")
+        menu.append_submenu("Motor padrão", engines_menu)
         menu.append("Iniciar com o sistema", "win.autostart")
         menu.append(f"Sobre o {APP_NAME}", "win.about")
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
@@ -76,6 +81,10 @@ class VpnWindow(Gtk.ApplicationWindow):
                                             GLib.Variant("b", autostart_enabled()))
         act.connect("change-state", self._on_autostart)
         self.add_action(act)
+        eng = Gio.SimpleAction.new_stateful("default-engine", GLib.VariantType.new("s"),
+                                            GLib.Variant("s", self.config.default_engine()))
+        eng.connect("change-state", self._on_default_engine)
+        self.add_action(eng)
         about = Gio.SimpleAction.new("about", None)
         about.connect("activate", self._on_about)
         self.add_action(about)
@@ -197,6 +206,18 @@ class VpnWindow(Gtk.ApplicationWindow):
         except OSError as e:
             self._set_status(f"Não foi possível alterar o início automático: {e}")
 
+    def _on_default_engine(self, action, value):
+        engine = value.get_string()
+        if engine not in ENGINES:
+            return
+        action.set_state(value)
+        self.cfg["default_engine"] = engine
+        self.config.save()
+        row = self.listbox.get_selected_row()
+        self._reload_list(row.vpn_name if row else None)
+        self._set_status(f"Motor padrão: {ENGINE_LABELS[engine]}. "
+                         "Conexões com motor próprio não mudam.")
+
     def _on_about(self, *_):
         dlg = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME,
                               version=__version__, license_type=Gtk.License.APACHE_2_0,
@@ -269,6 +290,8 @@ class VpnWindow(Gtk.ApplicationWindow):
                 tags.append(f"{len(p['gateways'])} links")
             if p.get("persistent"):
                 tags.append("persistente")
+            if p.get("engine") in ENGINES and p["engine"] != self.config.default_engine():
+                tags.append(ENGINE_LABELS[p["engine"]])
             if tags:
                 sub = Gtk.Label(label=" · ".join(tags), margin_end=8)
                 sub.add_css_class("dim-label")
@@ -364,6 +387,15 @@ class VpnWindow(Gtk.ApplicationWindow):
                                   active=bool(p.get("persistent")))
         box.append(persist)
 
+        box.append(Gtk.Label(label="Motor", xalign=0))
+        engine_values = [None, *ENGINES]
+        engine_dd = Gtk.DropDown.new_from_strings(
+            [f"Padrão ({ENGINE_LABELS[self.config.default_engine()]})"]
+            + [ENGINE_LABELS[e] for e in ENGINES])
+        engine_dd.set_selected(engine_values.index(p.get("engine"))
+                               if p.get("engine") in ENGINES else 0)
+        box.append(engine_dd)
+
         err = Gtk.Label(xalign=0, wrap=True)
         err.add_css_class("error")
         box.append(err)
@@ -405,6 +437,9 @@ class VpnWindow(Gtk.ApplicationWindow):
                     self.cfg["last"] = new_name
             profiles[new_name] = {"gateways": gws, "user": user or "",
                                   "persistent": persist.get_active()}
+            engine = engine_values[engine_dd.get_selected()]
+            if engine:
+                profiles[new_name]["engine"] = engine
             self.pwds.set(new_name, pw_e.get_text())
             self.config.save()
             win.destroy()
@@ -445,7 +480,7 @@ class VpnWindow(Gtk.ApplicationWindow):
             "name": name, "gws": list(p["gateways"]), "user": user, "pw": pw,
             "persistent": p["persistent"], "idx": -1, "connected": False,
             "ever_connected": False, "otp_prompted": False, "auth_failed": False,
-            "stopping": False,
+            "stopping": False, "engine": self.config.engine_for(p),
         }
         self._set_busy(True)
         self.log_buf.set_text("")
@@ -469,12 +504,20 @@ class VpnWindow(Gtk.ApplicationWindow):
             host, port = split_gw(s["gws"][i])
             GLib.idle_add(self._log, f"Link {i + 1}: testando {host}:{port}…")
             try:
-                cert = get_cert_sha256(host, port)
+                der = get_server_cert(host, port)
             except Exception as e:  # noqa: BLE001
                 GLib.idle_add(self._log, f"  offline ({e.__class__.__name__})")
                 continue
+            sha = cert_sha256(der)
+            try:
+                pin = cert_spki_pin(der)
+            except (ValueError, IndexError):
+                pin = None
+            if s["engine"] == "openconnect" and pin is None:
+                GLib.idle_add(self._log, "  certificado ilegível para o OpenConnect")
+                continue
             GLib.idle_add(self._log, "  online")
-            GLib.idle_add(self._gateway_found, s, i, host, port, cert)
+            GLib.idle_add(self._gateway_found, s, i, host, port, sha, pin)
             return
         GLib.idle_add(self._no_gateway, s)
 
@@ -488,7 +531,7 @@ class VpnWindow(Gtk.ApplicationWindow):
             self._stop_session(f"Nenhum link online para {s['name']}.")
         return False
 
-    def _gateway_found(self, s, idx, host, port, cert):
+    def _gateway_found(self, s, idx, host, port, cert, pin):
         if not self._alive(s):
             return False
         key = f"{host}:{port}"
@@ -500,7 +543,7 @@ class VpnWindow(Gtk.ApplicationWindow):
                 certs[key] = cert
                 self.config.save()
                 self._log(f"Certificado de {key} registrado: {cert}")
-            self._start_vpn(s, idx, host, port, cert)
+            self._start_vpn(s, idx, host, port, cert, pin)
             return False
 
         dialog = Gtk.AlertDialog(
@@ -521,7 +564,7 @@ class VpnWindow(Gtk.ApplicationWindow):
             if choice == 1:
                 certs[key] = cert
                 self.config.save()
-                self._start_vpn(s, idx, host, port, cert)
+                self._start_vpn(s, idx, host, port, cert, pin)
             else:
                 self._stop_session("Conexão cancelada (certificado alterado).")
 
@@ -529,23 +572,28 @@ class VpnWindow(Gtk.ApplicationWindow):
         dialog.choose(self, None, on_choice)
         return False
 
-    def _start_vpn(self, s, idx, host, port, cert):
+    def _start_vpn(self, s, idx, host, port, cert, pin):
         s.update(idx=idx, connected=False, otp_prompted=False, auth_failed=False)
+        if not backend.engine_installed(s["engine"]):
+            pkg = s["engine"]
+            self._stop_session(f"{ENGINE_LABELS[pkg]} não está instalado: sudo apt install {pkg}")
+            return
         master, slave = pty.openpty()
         attrs = termios.tcgetattr(slave)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
-        cmd = backend.build_command(host, port, s["user"], cert)
+        cmd = backend.build_command(s["engine"], host, port, s["user"], cert, pin)
         try:
             self.proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave,
                                          preexec_fn=backend.child_setup, close_fds=True)
         except OSError as e:
             os.close(master)
             os.close(slave)
-            self._stop_session(f"Falha ao iniciar openfortivpn: {e}")
+            self._stop_session(f"Falha ao iniciar {ENGINE_LABELS[s['engine']]}: {e}")
             return
         os.close(slave)
         self.master = master
+        self._log(f"Motor: {ENGINE_LABELS[s['engine']]}")
         self._set_status(f"Autenticando no link {idx + 1} ({host}:{port})…")
         threading.Thread(target=self._reader, args=(s, master, self.proc),
                          daemon=True).start()
@@ -581,13 +629,20 @@ class VpnWindow(Gtk.ApplicationWindow):
                 GLib.idle_add(self._log, buf + " ********")
                 self._write(s["pw"] + "\n")
                 buf = ""
+            elif kind == "cert":
+                # certificado diferente do fixado: nunca aceitar por aqui
+                GLib.idle_add(self._log, buf + " no")
+                s["auth_failed"] = True
+                s["fail_msg"] = "O certificado do gateway mudou durante a conexão. Tente de novo."
+                self._write("no\n")
+                buf = ""
         code = proc.wait()
         GLib.idle_add(self._on_exit, s, fd, code)
 
     def _on_line(self, s, line):
         self._log(line)
         low = line.lower()
-        if "tunnel is up and running" in low:
+        if is_connected_line(line) and not s["connected"]:
             s["connected"] = s["ever_connected"] = True
             if self.otp_win:
                 self.otp_win.destroy()

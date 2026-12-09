@@ -3,6 +3,7 @@
 Tudo aqui usa so a biblioteca padrao do Python, para poder ser reaproveitado
 por versoes Windows/macOS. Nada de interface grafica nem de privilegios.
 """
+import base64
 import hashlib
 import json
 import os
@@ -20,8 +21,17 @@ OFFLINE_RETRY = 15       # s entre rodadas quando nenhum link responde
 OTP_PROMPT = re.compile(r"(token|otp|two-factor|2fa|code|c[oó]digo)[^\n]*:\s*$", re.I)
 PW_PROMPT = re.compile(r"password[^\n]*:\s*$", re.I)
 
+CERT_PROMPT = re.compile(r"enter 'yes' to accept", re.I)
+
+ENGINE_OPENCONNECT = "openconnect"
+ENGINE_OPENFORTIVPN = "openfortivpn"
+ENGINES = (ENGINE_OPENCONNECT, ENGINE_OPENFORTIVPN)
+DEFAULT_ENGINE = ENGINE_OPENCONNECT
+ENGINE_LABELS = {ENGINE_OPENCONNECT: "OpenConnect", ENGINE_OPENFORTIVPN: "openfortivpn"}
+
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$")
 CERT_RE = re.compile(r"^[0-9a-f]{64}$")
+PIN_RE = re.compile(r"^pin-sha256:[A-Za-z0-9+/]{43}=$")
 USER_RE = re.compile(r"^[A-Za-z0-9._@\\][A-Za-z0-9._@\\\-]{0,127}$")
 
 
@@ -78,6 +88,15 @@ class Config:
                 shutil.copy2(old_cfg, self.path)
                 os.chmod(self.path, 0o600)
                 return
+
+    def default_engine(self):
+        e = self.data.get("default_engine")
+        return e if e in ENGINES else DEFAULT_ENGINE
+
+    def engine_for(self, profile):
+        """Motor da conexao: o escolhido nela ou o padrao global."""
+        e = profile.get("engine")
+        return e if e in ENGINES else self.default_engine()
 
     @property
     def profiles(self):
@@ -137,14 +156,55 @@ def parse_gateway_list(text):
     return [g.strip() for g in re.split(r"[\n;,]", text) if g.strip()]
 
 
-def get_cert_sha256(host, port, timeout=PROBE_TIMEOUT):
-    """Conecta, faz o TLS e devolve o SHA-256 do certificado (formato do openfortivpn)."""
+def get_server_cert(host, port, timeout=PROBE_TIMEOUT):
+    """Conecta, faz o TLS e devolve o certificado do gateway (DER)."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # a confianca vem do hash fixado, nao da CA
     with socket.create_connection((host, port), timeout=timeout) as sock:
         with ctx.wrap_socket(sock, server_hostname=host) as ssock:
-            return hashlib.sha256(ssock.getpeercert(binary_form=True)).hexdigest()
+            return ssock.getpeercert(binary_form=True)
+
+
+def cert_sha256(der):
+    """SHA-256 do certificado em hex (formato do openfortivpn --trusted-cert)."""
+    return hashlib.sha256(der).hexdigest()
+
+
+def _der_tlv(buf, pos):
+    """Le um TLV DER em buf[pos]: devolve (tag, inicio_valor, fim)."""
+    tag = buf[pos]
+    length = buf[pos + 1]
+    pos += 2
+    if length & 0x80:
+        n = length & 0x7F
+        if not 1 <= n <= 4:
+            raise ValueError("comprimento DER invalido")
+        length = int.from_bytes(buf[pos:pos + n], "big")
+        pos += n
+    end = pos + length
+    if end > len(buf):
+        raise ValueError("DER truncado")
+    return tag, pos, end
+
+
+def cert_spki_pin(der):
+    """pin-sha256 da chave publica (formato do OpenConnect --servercert)."""
+    tag, pos, _ = _der_tlv(der, 0)          # Certificate
+    if tag != 0x30:
+        raise ValueError("certificado invalido")
+    tag, pos, tbs_end = _der_tlv(der, pos)  # tbsCertificate
+    if tag != 0x30:
+        raise ValueError("certificado invalido")
+    if der[pos] == 0xA0:                    # [0] version (opcional)
+        pos = _der_tlv(der, pos)[2]
+    for _ in range(5):                      # serial, assinatura, emissor, validade, sujeito
+        pos = _der_tlv(der, pos)[2]
+    tag, _, spki_end = _der_tlv(der, pos)   # subjectPublicKeyInfo
+    if tag != 0x30 or spki_end > tbs_end:
+        raise ValueError("certificado invalido")
+    digest = hashlib.sha256(der[pos:spki_end]).digest()
+    return "pin-sha256:" + base64.b64encode(digest).decode()
 
 
 def check_pin(certs, key, cert):
@@ -162,17 +222,33 @@ def classify_prompt(tail):
         return "otp"
     if PW_PROMPT.search(tail):
         return "password"
+    if CERT_PROMPT.search(tail):
+        return "cert"
     return None
 
 
-AUTH_FAIL_MARKERS = ("could not authenticate", "permission denied",
-                     "not authorized", "request dismissed",
-                     "a password is required", "a terminal is required")
+AUTH_FAIL_MARKERS = (
+    # openfortivpn
+    "could not authenticate", "permission denied",
+    # openconnect
+    "login failed", "authentication failed", "failed to complete authentication",
+    "failed to obtain webvpn cookie",
+    # pkexec / sudo
+    "not authorized", "request dismissed",
+    "a password is required", "a terminal is required")
+
+CONNECTED_MARKERS = ("tunnel is up and running",   # openfortivpn
+                     "configured as ")              # openconnect
 
 
 def is_auth_failure(line):
     low = line.lower()
     return any(m in low for m in AUTH_FAIL_MARKERS)
+
+
+def is_connected_line(line):
+    low = line.lower()
+    return any(m in low for m in CONNECTED_MARKERS)
 
 
 # --------------------------------------------------- decisao de failover ----

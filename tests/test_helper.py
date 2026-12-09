@@ -5,7 +5,8 @@ import sys
 import unittest
 
 HELPER = os.path.join(os.path.dirname(__file__), "..", "packaging", "linux", "verkomvpn-helper")
-CERT = "a" * 64
+SHA = "a" * 64
+PIN = "pin-sha256:" + "A" * 43 + "="
 
 
 def run(*args):
@@ -19,24 +20,35 @@ class HelperValidationTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, (args, r.stderr))
 
     def test_wrong_arg_count(self):
-        self.assertRejected("vpn.x.com", "443", "joao")
-        self.assertRejected("vpn.x.com", "443", "joao", CERT, "--extra")
+        self.assertRejected("openconnect", "vpn.x.com", "443", "joao")
+        self.assertRejected("openconnect", "vpn.x.com", "443", "joao", PIN, "--extra")
+
+    def test_engine(self):
+        self.assertRejected("pppd", "vpn.x.com", "443", "joao", SHA)
+        self.assertRejected("--script=/tmp/x", "vpn.x.com", "443", "joao", PIN)
+
+    def test_cert_format_must_match_engine(self):
+        self.assertRejected("openconnect", "vpn.x.com", "443", "joao", SHA)
+        self.assertRejected("openfortivpn", "vpn.x.com", "443", "joao", PIN)
 
     def test_option_injection(self):
-        self.assertRejected("-c", "443", "joao", CERT)
-        self.assertRejected("vpn.x.com", "443", "--pppd-plugin=/tmp/x.so", CERT)
-        self.assertRejected("vpn.x.com", "-1", "joao", CERT)
-        self.assertRejected("vpn.x.com", "443", "joao", "--trusted-cert")
+        for engine, cert in (("openconnect", PIN), ("openfortivpn", SHA)):
+            self.assertRejected(engine, "-c", "443", "joao", cert)
+            self.assertRejected(engine, "vpn.x.com", "443", "--script=/tmp/x", cert)
+            self.assertRejected(engine, "vpn.x.com", "443", "--pppd-plugin=/tmp/x.so", cert)
+            self.assertRejected(engine, "vpn.x.com", "-1", "joao", cert)
+            self.assertRejected(engine, "vpn.x.com", "443", "joao", "--servercert")
 
     def test_bad_values(self):
-        self.assertRejected("a;b", "443", "joao", CERT)
-        self.assertRejected("vpn.x.com", "70000", "joao", CERT)
-        self.assertRejected("vpn.x.com", "443", "jo ao", CERT)
-        self.assertRejected("vpn.x.com", "443", "joao", "ABC")
+        self.assertRejected("openconnect", "a;b", "443", "joao", PIN)
+        self.assertRejected("openconnect", "vpn.x.com", "70000", "joao", PIN)
+        self.assertRejected("openconnect", "vpn.x.com", "\u0664\u0664\u0663", "joao", PIN)
+        self.assertRejected("openconnect", "vpn.x.com", "443", "jo ao", PIN)
+        self.assertRejected("openconnect", "vpn.x.com", "443", "joao", "pin-sha256:abc")
 
-    @unittest.skipIf(os.geteuid() == 0, "como root o helper tentaria executar o openfortivpn")
+    @unittest.skipIf(os.geteuid() == 0, "como root o helper tentaria executar o cliente VPN")
     def test_requires_root(self):
-        r = run("vpn.x.com", "443", "joao", CERT)
+        r = run("openconnect", "vpn.x.com", "443", "joao", PIN)
         self.assertEqual(r.returncode, 2)
         self.assertIn("root", r.stderr)
 

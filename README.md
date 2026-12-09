@@ -6,8 +6,9 @@ Cliente gráfico e leve para **SSL-VPN FortiGate**, compatível com as conexões
 FortiClient VPN. Feito para quem administra vários clientes, cada um com mais de
 um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 
-> Por baixo usa o [openfortivpn](https://github.com/adrienverge/openfortivpn).
-> O VerkomVPN cuida da interface, do failover, das senhas e da segurança.
+> Por baixo usa o [OpenConnect](https://www.infradead.org/openconnect/) (padrão)
+> ou o [openfortivpn](https://github.com/adrienverge/openfortivpn), à escolha por
+> conexão. O VerkomVPN cuida da interface, do failover, das senhas e da segurança.
 
 ## Recursos
 
@@ -24,6 +25,8 @@ um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 - **Ícone na barra superior** (logo = desconectado, selo laranja = conectando,
   ✅ = conectado). Fechar a janela mantém o app na barra.
 - **Iniciar com o sistema**, já minimizado na barra superior.
+- **Dois motores**: OpenConnect (padrão, com túnel DTLS/UDP) ou openfortivpn,
+  por conexão. O motor padrão fica no menu ☰.
 - Sem regra de `sudo`: o túnel é iniciado por um helper restrito via polkit.
 
 ## Plataformas
@@ -77,15 +80,15 @@ devem ser tentados.
 ## Desenvolvimento
 
 ```bash
-sudo apt install openfortivpn python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 gir1.2-gdkpixbuf-2.0
+sudo apt install openconnect openfortivpn python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 gir1.2-gdkpixbuf-2.0
 make test     # testes (só biblioteca padrão)
 make run      # roda do código-fonte
 make deb      # gera dist/verkomvpn_<versão>_all.deb
 make install  # gera e instala o .deb
 ```
 
-Rodando do código-fonte sem o pacote instalado, o app usa `sudo -n openfortivpn`
-e precisa de uma regra NOPASSWD. Com o pacote instalado, usa o helper.
+Rodando do código-fonte sem o pacote instalado, o app usa `sudo -n` no binário
+do motor e precisa de uma regra NOPASSWD. Com o pacote instalado, usa o helper.
 
 Estrutura do repositório: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Modelo de segurança: [`SECURITY.md`](SECURITY.md).

@@ -29,8 +29,10 @@ Tudo o que uma versão Windows ou macOS também vai precisar:
 - configuração (`Config`), com o caminho certo em cada sistema e permissão 600;
 - importação do backup XML do FortiClient;
 - validação e parsing de gateways (`host:porta`);
-- teste de link + hash SHA-256 do certificado (`get_cert_sha256`) e fixação
+- teste de link (`get_server_cert`), hash do certificado nos formatos do
+  openfortivpn (`cert_sha256`) e do OpenConnect (`cert_spki_pin`) e fixação
   (`check_pin`);
+- motores (`ENGINES`, `Config.engine_for`);
 - reconhecimento dos pedidos de senha/token na saída do cliente VPN;
 - **decisão de failover** (`decide_after_exit`): função pura, coberta por testes.
 
@@ -41,7 +43,8 @@ Tudo o que uma versão Windows ou macOS também vai precisar:
 3. `backend.build_command` monta `pkexec helper …`; o processo roda num pty.
 4. `_reader` lê a saída: responde a senha sozinho e abre a janela de token
    quando o FortiGate pede.
-5. "Tunnel is up and running" → conectado.
+5. "Configured as …" (OpenConnect) ou "Tunnel is up and running"
+   (openfortivpn) → conectado.
 6. Quando o processo termina, `decide_after_exit` diz se tenta o próximo link,
    reconecta, tenta de novo mais tarde ou encerra.
 
@@ -52,7 +55,7 @@ processo rodando como root.
 ## Portando para outra plataforma
 
 Crie `src/verkomvpn/<plataforma>/` com a interface e o backend, reaproveite
-`core.py` e adicione o empacotamento em `packaging/<plataforma>/`. O openfortivpn
-só existe para Linux/macOS; no Windows o caminho provável é o
-[OpenConnect](https://www.infradead.org/openconnect/) (`--protocol=fortinet`).
+`core.py` e adicione o empacotamento em `packaging/<plataforma>/`. O OpenConnect,
+motor padrão no Linux, também existe para Windows e macOS, então o
+reconhecimento de prompts e o formato de certificado já estão prontos.
 Veja os READMEs em `packaging/`.

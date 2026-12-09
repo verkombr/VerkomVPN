@@ -3,13 +3,13 @@ Version: @VERSION@
 Architecture: all
 Maintainer: @MAINTAINER@
 Installed-Size: @SIZE@
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-secret-1, gir1.2-gdkpixbuf-2.0, openfortivpn, pkexec | policykit-1, polkitd | policykit-1
-Recommends: gnome-shell-extension-appindicator, gnome-keyring
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-secret-1, gir1.2-gdkpixbuf-2.0, openconnect, pkexec | policykit-1, polkitd | policykit-1
+Recommends: gnome-shell-extension-appindicator, gnome-keyring, openfortivpn
 Section: net
 Priority: optional
 Homepage: @HOMEPAGE@
 Description: Cliente SSL-VPN FortiGate com failover e 2FA
- Interface grafica leve (GTK4) para o openfortivpn: lista de conexoes,
+ Interface grafica leve (GTK4) para OpenConnect e openfortivpn: lista de conexoes,
  failover sequencial entre varios links (um token por vez), pedido de token
  2FA em janela, conexao persistente, senhas no chaveiro do sistema e icone
  na barra superior. Importa o backup de conexoes do FortiClient.

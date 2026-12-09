@@ -3,6 +3,20 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-08
+
+### Adicionado
+- OpenConnect como motor padrão (túnel por DTLS/UDP quando disponível).
+- Escolha de motor por conexão (OpenConnect ou openfortivpn) e motor padrão
+  no menu.
+- Certificado fixado também no formato `pin-sha256` do OpenConnect, calculado
+  pelo app (sem perguntas no terminal).
+
+### Alterado
+- O helper root recebe o motor como primeiro argumento e valida o formato do
+  certificado de cada motor; o cliente VPN roda com ambiente limpo.
+- O pacote passa a depender de `openconnect`; `openfortivpn` vira recomendado.
+
 ## [0.1.0] - 2026-12-08
 
 ### Adicionado
