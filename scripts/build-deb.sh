@@ -37,6 +37,16 @@ for f in assets/icons/*.png; do
     install -Dm644 "$f" "$STAGE/usr/share/verkomvpn/icons/$(basename "$f")"
 done
 
+# repositorio apt (so quando a chave publica ja foi publicada no projeto).
+# Vai como conffile: se o usuario apagar o .sources, o dpkg nao recria; o purge remove.
+KEYRING="$LNX/verkomvpn-archive-keyring.gpg"
+if [ -s "$KEYRING" ]; then
+    install -Dm644 "$KEYRING" "$STAGE/usr/share/keyrings/verkomvpn-archive-keyring.gpg"
+    install -Dm644 "$LNX/verkomvpn.sources" "$STAGE/etc/apt/sources.list.d/verkomvpn.sources"
+    echo "/etc/apt/sources.list.d/verkomvpn.sources" > "$STAGE/DEBIAN/conffiles"
+    echo "Repositorio apt incluido (chave $(gpg --show-keys --with-colons "$KEYRING" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}'))"
+fi
+
 # documentacao
 install -Dm644 "$LNX/debian/copyright" "$STAGE/usr/share/doc/verkomvpn/copyright"
 install -Dm644 README.md              "$STAGE/usr/share/doc/verkomvpn/README.md"

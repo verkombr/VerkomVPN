@@ -1,0 +1,23 @@
+﻿Privacidade do VerkomVPN
+
+O VerkomVPN não coleta nem envia dados de uso (sem telemetria).
+
+Ele só se comunica com:
+
+1. Os servidores de VPN (FortiGate) que você mesmo cadastrar, para conectar.
+
+2. O GitHub (api.github.com e github.com), para ver se existe uma versão nova
+   e baixá-la. Nessa consulta vão apenas os dados normais de qualquer acesso à
+   internet (seu endereço IP e a versão do programa); nenhuma conexão, usuário
+   ou senha é enviado.
+   Você pode desligar isso na próxima tela ("Verificar atualizações
+   automaticamente") ou depois, no menu ☰ do programa.
+
+Senhas ficam no Gerenciador de Credenciais do Windows, só no seu computador.
+O instalador não traz nenhuma conexão pronta: você cadastra as suas ou importa
+o backup do FortiClient.
+
+O item "Copiar diagnóstico" só copia um texto para a sua área de
+transferência (sem endereços, usuários ou senhas); nada é enviado.
+
+Política completa: https://github.com/verkombr/VerkomVPN/blob/main/PRIVACY.md

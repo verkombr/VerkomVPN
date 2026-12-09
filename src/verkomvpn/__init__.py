@@ -1,6 +1,6 @@
 """VerkomVPN - cliente SSL-VPN FortiGate com failover e 2FA."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 APP_NAME = "VerkomVPN"
 APP_ID = "br.verkom.VerkomVPN"

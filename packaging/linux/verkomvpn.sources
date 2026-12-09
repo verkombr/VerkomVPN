@@ -1,0 +1,5 @@
+Types: deb
+URIs: https://verkombr.github.io/VerkomVPN/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/verkomvpn-archive-keyring.gpg

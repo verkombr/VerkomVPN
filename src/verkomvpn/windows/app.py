@@ -145,6 +145,8 @@ class MainWindow(QMainWindow):
         self.app = app
         self.config = core.Config().load()
         self.cfg = self.config.data
+        # escolha feita no instalador vale enquanto o usuario nao mudar no menu
+        self.cfg.setdefault("check_updates", machine_check_updates())
         self.pwds = Passwords()
         self.loop = QtLoop()
         self.backend = ServiceBackend()
@@ -200,6 +202,7 @@ class MainWindow(QMainWindow):
             act.toggled.connect(lambda on, key=key: self._set_pref(key, on))
             menu.addAction(act)
         menu.addAction("Verificar atualizações agora", lambda: self.check_updates(manual=True))
+        menu.addAction("Copiar diagnóstico", self.copy_diagnostics)
         menu.addSeparator()
         menu.addAction(f"Sobre o {APP_NAME}", self._about)
         menu_btn.setMenu(menu)
@@ -630,10 +633,33 @@ class MainWindow(QMainWindow):
         except OSError as e:
             self.set_status(f"Não foi possível alterar o início automático: {e}")
 
+    def copy_diagnostics(self):
+        from .. import diagnostics
+        service_log = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"),
+                                   "VerkomVPN", "service.log")
+        text = diagnostics.build(
+            self.log_view.toPlainText(), self.profiles(),
+            extra_logs=[("Serviço (service.log)", diagnostics.tail(service_log))],
+            settings={"Iniciar com o Windows": autostart.enabled(),
+                      "Esconder ao conectar": self.cfg.get("hide_on_connect", True)})
+        QApplication.clipboard().setText(text)
+        self.set_status("Diagnóstico copiado (sem endereços, usuários ou senhas). "
+                        "Cole no chamado ou na issue do GitHub.")
+
     def _about(self):
         QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME} {__version__}</b><br>"
                           "Cliente SSL-VPN FortiGate com failover e 2FA.<br>"
                           "Motor: OpenConnect. Licença Apache-2.0.")
+
+
+def machine_check_updates():
+    """Valor marcado no instalador (HKLM\\SOFTWARE\\VerkomVPN\\CheckUpdates)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\VerkomVPN") as k:
+            return bool(winreg.QueryValueEx(k, "CheckUpdates")[0])
+    except (ImportError, OSError):
+        return True
 
 
 # --------------------------------------------------------------- main ------
@@ -655,7 +681,11 @@ def selftest():
     assert any(a.text().startswith("Conectar") for a in w.tray_menu.actions())
     for name in ("verkomvpn.png", "verkomvpn-off.png", "verkomvpn-busy.png", "verkomvpn-on.png"):
         assert os.path.isfile(paths.icon(name)), paths.icon(name)
-    print("selftest ok: janela, lista e bandeja")
+    w.log("conectando a vpn.exemplo.com:4443 como joao")
+    w.copy_diagnostics()
+    diag = QApplication.clipboard().text()
+    assert "VerkomVPN" in diag and "vpn.exemplo.com" not in diag and "joao" not in diag, diag
+    print("selftest ok: janela, lista, bandeja e diagnóstico")
     return 0
 
 

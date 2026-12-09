@@ -68,6 +68,9 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      # Assinatura SignPath: so em tags e depois de configurada (docs/SIGNPATH.md)
+      SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - name: Baixar o codigo
         shell: bash
@@ -92,8 +95,76 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
-      - name: Gerar instalador (com teste de ponta a ponta do servico)
-        run: .\packaging\windows\build.ps1 -Msys2Root "${{ steps.msys2.outputs.msys2-location }}" -E2E
+      - name: Gerar app e servico (com teste de ponta a ponta do servico)
+        run: .\packaging\windows\build.ps1 -Step app -Msys2Root "${{ steps.msys2.outputs.msys2-location }}" -E2E
+
+      # --- assinatura dos nossos .exe (antes de entrarem no instalador)
+      - name: Enviar .exe para assinatura
+        if: env.SIGN == 'true'
+        id: unsigned-app
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-app
+          path: |
+            build/windows/stage/VerkomVPN.exe
+            build/windows/stage/service/VerkomVPN-Service.exe
+      - name: Assinar .exe (SignPath, aprovacao manual)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: VerkomVPN
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/windows/signed-app
+      - name: Usar os .exe assinados
+        if: env.SIGN == 'true'
+        run: |
+          Copy-Item build\windows\signed-app\VerkomVPN.exe build\windows\stage\ -Force
+          Copy-Item build\windows\signed-app\service\VerkomVPN-Service.exe build\windows\stage\service\ -Force
+          foreach ($f in "build\windows\stage\VerkomVPN.exe", "build\windows\stage\service\VerkomVPN-Service.exe") {
+            $sig = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne "Valid") { throw "assinatura invalida em $f" }
+          }
+
+      - name: Gerar instalador
+        run: .\packaging\windows\build.ps1 -Step installer
+
+      # --- assinatura do instalador
+      - name: Enviar instalador para assinatura
+        if: env.SIGN == 'true'
+        id: unsigned-installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-installer
+          path: dist/VerkomVPN-Setup-[0-9]*.exe
+      - name: Assinar instalador (SignPath, aprovacao manual)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: VerkomVPN
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/windows/signed-installer
+      - name: Usar o instalador assinado
+        if: env.SIGN == 'true'
+        run: |
+          $f = Get-ChildItem build\windows\signed-installer\VerkomVPN-Setup-*.exe | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $f.FullName
+          Write-Host "$($f.Name) : $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "assinatura invalida no instalador" }
+          Copy-Item $f.FullName dist\ -Force
+          Copy-Item $f.FullName dist\VerkomVPN-Setup-latest.exe -Force
       - uses: actions/upload-artifact@v6
         with:
           name: verkomvpn-windows
@@ -125,9 +196,9 @@ jobs:
 
           ## Instalação
 
-          **Windows 10/11:** baixe o `VerkomVPN-Setup-*.exe` e execute. Como o
-          instalador ainda não é assinado, o Windows pode mostrar "O Windows protegeu
-          o seu computador": clique em **Mais informações → Executar assim mesmo**.
+          **Windows 10/11:** baixe o `VerkomVPN-Setup-*.exe` e execute. Se o Windows
+          mostrar "O Windows protegeu o seu computador", clique em **Mais informações →
+          Executar assim mesmo**.
 
           **Ubuntu/Debian:**
 
@@ -135,7 +206,11 @@ jobs:
           sudo apt install ./verkomvpn_*_all.deb
           ```
 
-          Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar.
+          Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar
+          (inclusive o repositório apt).
+
+          [Privacidade](${{ github.server_url }}/${{ github.repository }}/blob/main/PRIVACY.md) ·
+          [Política de assinatura de código](${{ github.server_url }}/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)
           EOF
           cat release-notes.md
           # o app confere os downloads de atualizacao contra este arquivo
@@ -150,3 +225,54 @@ jobs:
             dist/SHA256SUMS
           body_path: release-notes.md
           make_latest: true
+
+  # Repositorio apt no GitHub Pages (https://verkombr.github.io/VerkomVPN/apt).
+  # Liga com: gh variable set APT_REPO --body true  (veja docs/APT-REPO.md)
+  apt-repo:
+    if: startsWith(github.ref, 'refs/tags/v') && vars.APT_REPO == 'true'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - uses: actions/download-artifact@v7
+        with:
+          name: verkomvpn-deb
+          path: dist
+      - name: Montar e assinar o repositorio
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "::error::falta o segredo APT_SIGNING_KEY"; exit 1; }
+          export GNUPGHOME="$(mktemp -d)"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          key="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+          # a chave do segredo tem que ser a mesma que vai dentro do .deb
+          pub="$(gpg --show-keys --with-colons packaging/linux/verkomvpn-archive-keyring.gpg | awk -F: '/^fpr/{print $10; exit}')"
+          echo "chave do segredo: $key / chave publicada: $pub"
+          [ "$key" = "$pub" ] || { echo "::error::APT_SIGNING_KEY nao corresponde a packaging/linux/verkomvpn-archive-keyring.gpg"; exit 1; }
+          bash scripts/build-apt-repo.sh dist site "$key"
+          gpg --verify site/apt/dists/stable/InRelease
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          include-hidden-files: true
+
+  apt-deploy:
+    needs: apt-repo
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

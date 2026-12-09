@@ -59,11 +59,14 @@ VerkomVPN.exe (usuário)
   `Program Files\VerkomVPN\openconnect`, onde só administradores escrevem.
 - Senhas ficam no Gerenciador de Credenciais do Windows, por usuário.
 - Se o app fechar ou cair, o serviço derruba o túnel.
-- **Limitação conhecida:** o app ainda não confere a identidade de quem atende
-  o pipe. O serviço cria o pipe ao iniciar com o Windows e não deixa outro
-  processo criar o mesmo nome; mas, com o serviço parado, um programa local
-  poderia se passar por ele. Verificar o processo do servidor do pipe está
-  nos próximos passos.
+- O app confere quem atende o pipe antes de enviar qualquer coisa: o pipe precisa
+  ter como dono a conta SYSTEM (`S-1-5-18`), o que um programa de usuário comum não consegue criar (só
+  processos do sistema ou um administrador, que já controla a máquina). Mesmo
+  com o serviço parado, um programa comum que crie um pipe com o mesmo nome é
+  recusado, e a senha não é enviada. O CI testa esse caso (pipe de outro dono
+  recusado) e confere o dono do pipe do serviço instalado.
+- O "Copiar diagnóstico" troca IPs, servidores, usuários e nomes de conexão por
+  marcadores antes de copiar, e não envia nada.
 
 ## Atualizações
 

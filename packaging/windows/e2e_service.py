@@ -53,9 +53,18 @@ def exchange(msg, until, timeout=90):
     raise SystemExit(f"sem resposta esperada; recebido: {got}")
 
 
+def check_owner():
+    """O pipe do servico instalado precisa ter dono SYSTEM (o app confere)."""
+    conn = pipe.connect_client(timeout_ms=1000, verify_owner=True)
+    conn.close()
+    print("dono do pipe do servico: SYSTEM (verificado)")
+
+
 def main():
     label = sys.argv[1] if len(sys.argv) > 1 else "padrao"
     print(f"===== e2e ({label}) =====")
+    connect().close()  # espera o servico subir (o pipe aceita uma conexao por vez)
+    check_owner()
     pong = exchange({"op": "ping"}, lambda m: m.get("ev") == "pong")[-1]
     print("ping:", pong)
     assert pong["running"] is False

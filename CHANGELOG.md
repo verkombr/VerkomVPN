@@ -3,6 +3,30 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.6.0] - 2026-12-09
+
+### Adicionado
+- **Copiar diagnóstico** (menu ☰): copia versões, sistema e logs para colar num
+  chamado ou issue. IPs, servidores, usuários e nomes das conexões viram
+  marcadores; senhas e tokens nunca aparecem. No Windows inclui o fim do log do
+  serviço.
+- **Repositório apt** no GitHub Pages, assinado com GPG: atualizações pelo
+  `sudo apt upgrade` e pela Central de Atualizações. O `.deb` cadastra o
+  repositório sozinho (com `Signed-By`, só para ele); apagar o arquivo
+  `/etc/apt/sources.list.d/verkomvpn.sources` desliga e é respeitado.
+- Windows: tela de **privacidade** no instalador e opção de desligar a busca de
+  atualizações ali mesmo.
+- `PRIVACY.md`, `CODE_SIGNING_POLICY.md`, guias `docs/APT-REPO.md`,
+  `docs/SIGNPATH.md` e `docs/ROADMAP.md`.
+- CI pronto para assinar o app, o serviço e o instalador pela SignPath
+  (desligado até a aprovação do projeto).
+- Metadados (produto e versão) nos `.exe` do Windows.
+
+### Segurança
+- Windows: o app só conversa com o serviço se o pipe tiver como dono a conta
+  SYSTEM. Um programa comum que tente se passar pelo serviço (por exemplo, com
+  o serviço parado) é recusado antes de qualquer senha ser enviada. Testado no CI.
+
 ## [0.5.0] - 2026-12-09
 
 ### Adicionado

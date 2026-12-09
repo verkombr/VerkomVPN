@@ -73,6 +73,7 @@ class VpnWindow(Gtk.ApplicationWindow):
         menu.append("Esconder a janela ao conectar", "win.hide-on-connect")
         menu.append("Verificar atualizações automaticamente", "win.auto-update")
         menu.append("Verificar atualizações agora", "win.check-update")
+        menu.append("Copiar diagnóstico", "win.diagnostics")
         menu.append(f"Sobre o {APP_NAME}", "win.about")
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                   tooltip_text="Menu")
@@ -96,6 +97,9 @@ class VpnWindow(Gtk.ApplicationWindow):
                                               GLib.Variant("b", self.cfg.get(key, True)))
             a.connect("change-state", self._on_bool_pref, key)
             self.add_action(a)
+        diag = Gio.SimpleAction.new("diagnostics", None)
+        diag.connect("activate", lambda *_: self._copy_diagnostics())
+        self.add_action(diag)
         chk = Gio.SimpleAction.new("check-update", None)
         chk.connect("activate", lambda *_: self._check_updates(manual=True))
         self.add_action(chk)
@@ -381,6 +385,19 @@ class VpnWindow(Gtk.ApplicationWindow):
         self._reload_list(row.vpn_name if row else None)
         self._set_status(f"Motor padrão: {ENGINE_LABELS[engine]}. "
                          "Conexões com motor próprio não mudam.")
+
+    def _copy_diagnostics(self):
+        from .. import diagnostics
+        start, end = self.log_buf.get_bounds()
+        text = diagnostics.build(
+            self.log_buf.get_text(start, end, False), self._profiles(),
+            settings={"Motor padrão": ENGINE_LABELS.get(self.config.default_engine(), "?"),
+                      "Bandeja disponível": bool(getattr(self, "tray", None)
+                                                 and self.tray.available)},
+            system=_os_name())
+        self.get_display().get_clipboard().set(text)
+        self._set_status("Diagnóstico copiado (sem endereços, usuários ou senhas). "
+                         "Cole no chamado ou na issue do GitHub.")
 
     def _on_about(self, *_):
         dlg = Gtk.AboutDialog(transient_for=self, modal=True, program_name=APP_NAME,
@@ -1103,3 +1120,12 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _os_name():
+    try:
+        with open("/etc/os-release") as f:
+            info = dict(line.rstrip().split("=", 1) for line in f if "=" in line)
+        return info.get("PRETTY_NAME", "Linux").strip('"') + f" ({os.uname().release})"
+    except OSError:
+        return None

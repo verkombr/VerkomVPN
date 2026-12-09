@@ -37,12 +37,22 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 1809+ (ConPTY)
 MinVersion=10.0.17763
 CloseApplications=no
+; aviso de privacidade (consulta de atualizacoes ao GitHub)
+InfoBeforeFile=privacidade.txt
 
 [Languages]
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; Flags: unchecked
+Name: "autoupdate"; Description: "Verificar atualizações automaticamente (consulta o GitHub)"
+
+[Registry]
+; padrao da maquina para "verificar atualizacoes"; cada usuario pode mudar no menu do app
+Root: HKLM; Subkey: "SOFTWARE\VerkomVPN"; ValueType: dword; ValueName: "CheckUpdates"; \
+    ValueData: 1; Tasks: autoupdate; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\VerkomVPN"; ValueType: dword; ValueName: "CheckUpdates"; \
+    ValueData: 0; Tasks: not autoupdate; Flags: uninsdeletevalue
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

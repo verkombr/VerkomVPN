@@ -57,8 +57,10 @@ Baixe o `VerkomVPN-Setup-latest.exe` e execute. O instalador coloca tudo o que
 é preciso (app, OpenConnect, Wintun e o serviço VerkomVPN) e pede a permissão de
 administrador **uma vez**; depois disso, conectar não pede mais nada.
 
-Como o instalador ainda não é assinado, o Windows pode mostrar *"O Windows
-protegeu o seu computador"*: clique em **Mais informações → Executar assim mesmo**.
+Se o Windows mostrar *"O Windows protegeu o seu computador"*, clique em **Mais
+informações → Executar assim mesmo**. Isso acontece com instaladores ainda sem
+assinatura digital; a assinatura está a caminho
+([política de assinatura](CODE_SIGNING_POLICY.md)).
 
 Requer Windows 10 versão 1809 ou mais nova (64 bits).
 
@@ -70,12 +72,6 @@ Ubuntu 24.04 ou mais novo, ou Debian 13 ou mais novo (precisa do GTK 4.10+).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/verkombr/VerkomVPN/main/scripts/install.sh | bash
-```
-
-Enquanto o repositório for **privado**, use o GitHub CLI logado (`gh auth login`):
-
-```bash
-gh api repos/verkombr/VerkomVPN/contents/scripts/install.sh --jq .content | base64 -d | bash
 ```
 
 O mesmo comando também **atualiza** para a versão mais nova.
@@ -95,6 +91,24 @@ instalar com dois cliques (loja de aplicativos), rode uma vez:
 ```bash
 sudo usermod -aG verkomvpn $USER
 ```
+
+### Opção 3: repositório apt (atualiza junto com o sistema)
+
+```bash
+sudo curl -fsSLo /usr/share/keyrings/verkomvpn-archive-keyring.gpg \
+  https://verkombr.github.io/VerkomVPN/apt/verkomvpn-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/verkomvpn.sources \
+  https://verkombr.github.io/VerkomVPN/apt/verkomvpn.sources
+sudo apt update && sudo apt install verkomvpn
+```
+
+Instalando pelas opções 1 ou 2, o pacote já cadastra esse repositório, então as
+próximas versões chegam pelo `sudo apt upgrade` e pela Central de Atualizações.
+Para não usar o repositório, apague `/etc/apt/sources.list.d/verkomvpn.sources`
+(as atualizações seguintes respeitam a remoção).
+
+Os pacotes não trazem nenhuma conexão nem configuração: cada usuário cadastra as
+suas ou importa o backup do FortiClient.
 
 No GNOME, o ícone da barra superior usa a extensão **AppIndicator**, que já vem
 ativa no Ubuntu. Em outras distribuições, instale
@@ -144,6 +158,13 @@ Modelo de segurança: [`SECURITY.md`](SECURITY.md).
 3. O GitHub Actions roda os testes, gera o `.deb` e cria a Release com as notas
    do CHANGELOG, o `verkomvpn_X.Y.Z_all.deb` e o `verkomvpn_latest_all.deb`
    (usado pelo link de download e pelo `scripts/install.sh`).
+
+## Privacidade e assinatura
+
+- [Privacidade](PRIVACY.md): sem telemetria; só fala com os seus servidores de
+  VPN e, se você deixar, com o GitHub para procurar atualizações.
+- [Política de assinatura de código](CODE_SIGNING_POLICY.md)
+- [Segurança](SECURITY.md)
 
 ## Licença
 

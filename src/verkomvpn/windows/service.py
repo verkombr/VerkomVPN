@@ -301,7 +301,7 @@ def selftest():
     from winpty import PtyProcess
 
     stop = win32event.CreateEvent(None, True, False, None)
-    h = pipe.create_server()
+    h = pipe.create_server(owner_system=False)   # o autoteste nao roda como SYSTEM
     results = {}
 
     def server():
@@ -313,13 +313,28 @@ def selftest():
 
     t = threading.Thread(target=server, daemon=True)
     t.start()
-    client = pipe.connect_client()
+    client = pipe.connect_client(verify_owner=False)
     client.write(b"ping\n")
     results["reply"] = client.read()
     t.join(5)
     client.close()
     assert results.get("got") == b"ping\n", results
     assert results.get("reply") == b"pong\n", results
+    pipe.disconnect_client(h)
+
+    # o app precisa RECUSAR um pipe cujo dono nao seja SYSTEM
+    t = threading.Thread(target=lambda: pipe.wait_client(h, stop), daemon=True)
+    t.start()
+    try:
+        pipe.connect_client(verify_owner=True, attempts=1)
+        raise AssertionError("o app aceitou um pipe que nao e do servico")
+    except pipe.ServiceUnavailable as e:
+        assert "segurança" in str(e), e
+    t.join(5)
+    pipe.disconnect_client(h)
+    import win32file as _wf
+    _wf.CloseHandle(h)
+    print("pipe com dono errado recusado: ok")
 
     # runner padrao (pipes): entrada e saida com um processo de verdade
     outs, codes = [], []

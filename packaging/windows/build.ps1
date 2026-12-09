@@ -12,7 +12,10 @@
 #>
 param(
     [string]$Msys2Root = "C:\msys64",
-    [switch]$E2E
+    [switch]$E2E,
+    # all: tudo. app: so ate os autotestes (para assinar os .exe antes do instalador).
+    # installer: so o instalador, a partir do que a etapa "app" deixou em build\windows\stage.
+    [ValidateSet("all", "app", "installer")] [string]$Step = "all"
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -25,15 +28,34 @@ $Stage = Join-Path $Build "stage"
 $Dist = Join-Path $Root "dist"
 Write-Host "==> VerkomVPN $Version para Windows"
 
+function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what falhou (codigo $LASTEXITCODE)" } }
+
+if ($Step -ne "installer") {
 if (Test-Path $Build) { Remove-Item -Recurse -Force $Build }
 New-Item -ItemType Directory -Force $Build, $Stage, $Dist | Out-Null
 
-function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what falhou (codigo $LASTEXITCODE)" } }
+# metadados dos .exe (nome do produto e versao; a SignPath confere)
+$v4 = (@($Version -split "[^0-9]+" | Where-Object { $_ } | Select-Object -First 3) + @("0", "0", "0"))[0..3] -join ", "
+$VersionFile = Join-Path $Build "version.txt"
+Set-Content $VersionFile @"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($v4), prodvers=($v4)),
+  kids=[StringFileInfo([StringTable('041604B0', [
+    StringStruct('CompanyName', 'VerkomVPN'),
+    StringStruct('FileDescription', 'VerkomVPN'),
+    StringStruct('FileVersion', '$Version'),
+    StringStruct('InternalName', 'VerkomVPN'),
+    StringStruct('LegalCopyright', 'Apache-2.0'),
+    StringStruct('ProductName', 'VerkomVPN'),
+    StringStruct('ProductVersion', '$Version')])]),
+    VarFileInfo([VarStruct('Translation', [0x0416, 1200])])]
+)
+"@
 
 # ---------------------------------------------------------------- 1. app e servico
 $pyi = @("--noconfirm", "--clean", "--distpath", "$Build\pyi", "--workpath", "$Build\work",
          "--specpath", "$Build\spec", "--paths", "$Root\src",
-         "--icon", "$Root\assets\icons\verkomvpn.ico")
+         "--icon", "$Root\assets\icons\verkomvpn.ico", "--version-file", $VersionFile)
 python -m PyInstaller @pyi --windowed --name VerkomVPN `
     --add-data "$Root\assets\icons;assets\icons" "$Root\packaging\windows\gui_entry.py"
 Check "PyInstaller (app)"
@@ -142,7 +164,12 @@ if ($E2E) {
     if (-not $results["pipe"]) { throw "teste de ponta a ponta falhou com pipes (padrao)" }
 }
 
+}  # fim da etapa "app"
+if ($Step -eq "app") { Write-Host "etapa app pronta em $Stage"; exit 0 }
+
 # ---------------------------------------------------------------- 5. instalador
+if (-not (Test-Path "$Stage\VerkomVPN.exe")) { throw "rode antes com -Step app" }
+New-Item -ItemType Directory -Force $Dist | Out-Null
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 nao encontrado (choco install innosetup)" }

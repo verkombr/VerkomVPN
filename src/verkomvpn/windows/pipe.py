@@ -16,7 +16,11 @@ PIPE_NAME = r"\\.\pipe\VerkomVPN"
 
 # SYSTEM e Administradores: tudo. Usuarios interativos (logados na maquina):
 # ler e escrever. Rede e outros: nada.
-PIPE_SDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+PIPE_DACL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+# O servico cria o pipe com dono SYSTEM. O app confere o dono antes de enviar
+# qualquer coisa: um programa comum nao consegue criar um pipe com dono SYSTEM,
+# entao nao consegue se passar pelo servico para receber a senha.
+SYSTEM_SID = "S-1-5-18"
 
 FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
@@ -86,11 +90,15 @@ class OverlappedPipe:
 
 
 # ------------------------------------------------------------- servidor ----
-def create_server():
-    """Cria o pipe do servico (uma instancia; recusa clientes de rede)."""
+def create_server(owner_system=True):
+    """Cria o pipe do servico (uma instancia; recusa clientes de rede).
+
+    owner_system=False so no autoteste, que nao roda como SYSTEM.
+    """
+    sddl = ("O:SY" if owner_system else "") + PIPE_DACL
     sa = win32security.SECURITY_ATTRIBUTES()
     sa.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
-        PIPE_SDDL, win32security.SDDL_REVISION_1)
+        sddl, win32security.SDDL_REVISION_1)
     sa.bInheritHandle = False
     return win32pipe.CreateNamedPipe(
         PIPE_NAME,
@@ -142,9 +150,18 @@ class ServiceUnavailable(OSError):
     pass
 
 
-def connect_client(timeout_ms=3000, attempts=5):
+def pipe_owner_sid(handle):
+    sd = win32security.GetSecurityInfo(handle, win32security.SE_KERNEL_OBJECT,
+                                       win32security.OWNER_SECURITY_INFORMATION)
+    return win32security.ConvertSidToStringSid(sd.GetSecurityDescriptorOwner())
+
+
+def connect_client(timeout_ms=3000, attempts=5, verify_owner=True):
     """Conecta ao servico. Entre uma sessao e outra o pipe fica ocupado por um
-    instante (o servico esta se preparando para o proximo app): tenta de novo."""
+    instante (o servico esta se preparando para o proximo app): tenta de novo.
+
+    Com verify_owner, recusa o pipe se o dono nao for SYSTEM (outro programa
+    tentando se passar pelo servico)."""
     last = None
     for _ in range(attempts):
         try:
@@ -152,6 +169,17 @@ def connect_client(timeout_ms=3000, attempts=5):
             h = win32file.CreateFile(
                 PIPE_NAME, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
                 win32file.OPEN_EXISTING, win32file.FILE_FLAG_OVERLAPPED, None)
+            if verify_owner:
+                try:
+                    owner = pipe_owner_sid(h)
+                except pywintypes.error:
+                    owner = None
+                if owner != SYSTEM_SID:
+                    win32file.CloseHandle(h)
+                    raise ServiceUnavailable(
+                        "Por segurança, a conexão foi recusada: quem respondeu não é o "
+                        f"serviço do VerkomVPN (dono {owner}). Reinicie o computador; "
+                        "se continuar, reinstale o VerkomVPN.")
             return OverlappedPipe(h)
         except pywintypes.error as e:
             last = e
