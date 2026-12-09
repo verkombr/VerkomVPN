@@ -3,6 +3,12 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.6.1] - 2026-12-09
+
+### Adicionado
+- O `.deb` passa a cadastrar o repositório apt (chave de assinatura publicada).
+  Depois de instalar esta versão, as próximas chegam pelo `sudo apt upgrade`.
+
 ## [0.6.0] - 2026-12-09
 
 ### Adicionado
