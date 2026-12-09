@@ -164,11 +164,25 @@ class Tray:
         inv.return_value(None)
 
     # --- dbusmenu
+    # Itens: {"id", "label", "enabled", "separator", "children": [...]}.
+    # O id 0 e a raiz; itens com "children" viram submenu.
     def _item_props(self, it):
         if it.get("separator"):
             return {"type": GLib.Variant("s", "separator")}
-        return {"label": GLib.Variant("s", it["label"]),
-                "enabled": GLib.Variant("b", it.get("enabled", True))}
+        props = {"label": GLib.Variant("s", it["label"]),
+                 "enabled": GLib.Variant("b", it.get("enabled", True))}
+        if it.get("children"):
+            props["children-display"] = GLib.Variant("s", "submenu")
+        return props
+
+    def _node(self, it, depth):
+        kids = []
+        if depth != 0:
+            kids = [self._node(c, depth - 1) for c in it.get("children", [])]
+        return GLib.Variant("(ia{sv}av)", (it["id"], self._item_props(it), kids))
+
+    def _root(self):
+        return {"id": 0, "label": "", "children": self.items}
 
     def _menu_prop(self, _c, _s, _p, _i, prop):
         return {"Version": GLib.Variant("u", 3),
@@ -178,19 +192,22 @@ class Tray:
 
     def _menu_call(self, _c, _s, _p, _i, method, params, inv):
         if method == "GetLayout":
-            kids = [GLib.Variant("(ia{sv}av)", (it["id"], self._item_props(it), []))
-                    for it in self.items]
-            root = (0, {"children-display": GLib.Variant("s", "submenu")}, kids)
-            inv.return_value(GLib.Variant("(u(ia{sv}av))", (self.rev, root)))
+            parent_id, depth, _names = params.unpack()
+            node = find_item(self._root(), parent_id) or self._root()
+            props = {"children-display": GLib.Variant("s", "submenu")}
+            kids = [self._node(c, depth - 1 if depth > 0 else -1)
+                    for c in node.get("children", [])] if depth != 0 else []
+            inv.return_value(GLib.Variant("(u(ia{sv}av))",
+                                          (self.rev, (node["id"], props, kids))))
         elif method == "GetGroupProperties":
             ids = params.unpack()[0]
-            res = [(it["id"], self._item_props(it)) for it in self.items
+            res = [(it["id"], self._item_props(it)) for it in flatten_items(self.items)
                    if not ids or it["id"] in ids]
             inv.return_value(GLib.Variant("(a(ia{sv}))", (res,)))
         elif method == "GetProperty":
             item_id, name = params.unpack()
-            it = next((i for i in self.items if i["id"] == item_id), None)
-            val = self._item_props(it).get(name) if it else None
+            it = find_item(self._root(), item_id)
+            val = self._item_props(it).get(name) if it and item_id else None
             inv.return_value(GLib.Variant("(v)", (val or GLib.Variant("s", ""),)))
         elif method == "Event":
             item_id, event = params.unpack()[:2]
@@ -210,5 +227,20 @@ class Tray:
             inv.return_value(None)
 
 
+def flatten_items(items):
+    for it in items:
+        yield it
+        yield from flatten_items(it.get("children", []))
+
+
+def find_item(root, item_id):
+    if root["id"] == item_id:
+        return root
+    return next((it for it in flatten_items(root.get("children", []))
+                 if it["id"] == item_id), None)
+
+
 MENU_SHOW, MENU_STATUS, MENU_DISCONNECT, MENU_QUIT = 1, 2, 4, 5
+MENU_CONNECT_LAST, MENU_CONNECT_SUB = 7, 8
+MENU_PROFILE_BASE = 1000   # 1000 + indice = conectar a essa conexao
 

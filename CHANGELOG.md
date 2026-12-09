@@ -3,6 +3,27 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] - 2026-12-09
+
+### Adicionado
+- Menu do ícone da barra superior: "Conectar: <última conexão>" e submenu
+  "Conectar a…" com todas as conexões. Se a senha estiver salva, conecta
+  sem abrir a janela; o token continua sendo pedido em janela.
+
+### Alterado
+- Status, dica do ícone e menu da barra não mostram mais o endereço do
+  gateway, só o nome da conexão e o número do link. Os endereços continuam
+  no log e no editor da conexão.
+
+## [0.2.1] - 2026-12-09
+
+### Corrigido
+- OpenConnect não conectava: o app enviava ao helper o resultado da checagem
+  do certificado ("ok"/"new") no lugar do `pin-sha256`. Novo teste cobre o
+  fluxo completo nos dois motores.
+- CI compatível com repositórios Git no formato SHA-256; `upload-artifact`
+  atualizado para a v6 (Node.js 24).
+
 ## [0.2.0] - 2026-12-08
 
 ### Adicionado

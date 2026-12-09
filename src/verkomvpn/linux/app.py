@@ -22,7 +22,8 @@ from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, cert_sha256, cert_spk
 from . import backend  # noqa: E402
 from .paths import ICON_DIR, POLKIT_GROUP  # noqa: E402
 from .secrets import Passwords  # noqa: E402
-from .tray import MENU_DISCONNECT, MENU_QUIT, MENU_SHOW, MENU_STATUS, Tray  # noqa: E402
+from .tray import (MENU_CONNECT_LAST, MENU_CONNECT_SUB, MENU_DISCONNECT,  # noqa: E402
+                   MENU_PROFILE_BASE, MENU_QUIT, MENU_SHOW, MENU_STATUS, Tray)
 
 # ---------------------------------------------------------------- window ----
 class VpnWindow(Gtk.ApplicationWindow):
@@ -178,9 +179,20 @@ class VpnWindow(Gtk.ApplicationWindow):
             {"id": MENU_SHOW, "label": f"Abrir {APP_NAME}"},
             {"id": MENU_STATUS, "label": text[:70], "enabled": False},
             {"id": 3, "separator": True},
-            {"id": MENU_DISCONNECT, "label": "Desconectar", "enabled": s is not None},
-            {"id": MENU_QUIT, "label": "Sair"},
         ]
+        if s is not None:
+            items.append({"id": MENU_DISCONNECT, "label": "Desconectar"})
+        else:
+            names = sorted(self._profiles(), key=str.lower)
+            self.tray_profiles = {MENU_PROFILE_BASE + i: n for i, n in enumerate(names)}
+            last = self.cfg.get("last")
+            if last in self._profiles():
+                items.append({"id": MENU_CONNECT_LAST, "label": f"Conectar: {last[:50]}"})
+            if names:
+                items.append({"id": MENU_CONNECT_SUB, "label": "Conectar a…",
+                              "children": [{"id": i, "label": n[:60]}
+                                           for i, n in self.tray_profiles.items()]})
+        items += [{"id": 6, "separator": True}, {"id": MENU_QUIT, "label": "Sair"}]
         self.tray.update(icon, APP_NAME, text, items)
 
     def _toggle_visible(self):
@@ -190,11 +202,34 @@ class VpnWindow(Gtk.ApplicationWindow):
             self.present()
         return False
 
+    def _connect_profile(self, name):
+        """Conecta a partir do menu da barra, sem precisar abrir a janela."""
+        if self.sess is not None or name not in self._profiles():
+            return
+        self.search.set_text("")
+        self.listbox.invalidate_filter()
+        i = 0
+        while (row := self.listbox.get_row_at_index(i)) is not None:
+            if row.vpn_name == name:
+                self.listbox.select_row(row)  # preenche usuario e senha salvos
+                break
+            i += 1
+        if not self.pw_entry.get_text():
+            self.present()
+            self._set_status(f"{name}: informe a senha e clique em Conectar.")
+            self.pw_entry.grab_focus()
+            return
+        self._on_connect_clicked()
+
     def _on_tray_menu(self, item_id):
         if item_id == MENU_SHOW:
             self.present()
         elif item_id == MENU_DISCONNECT and self.sess is not None:
             self._stop_session("Desconectado")
+        elif item_id == MENU_CONNECT_LAST:
+            self._connect_profile(self.cfg.get("last"))
+        elif item_id in getattr(self, "tray_profiles", {}):
+            self._connect_profile(self.tray_profiles[item_id])
         elif item_id == MENU_QUIT:
             self._confirm_quit()
         return False
@@ -300,6 +335,7 @@ class VpnWindow(Gtk.ApplicationWindow):
             self.listbox.append(row)
             if name == select:
                 self.listbox.select_row(row)
+        self._update_tray()
         if not self.profiles:
             self._set_status("Nenhuma conexão. Use + para criar ou importe o backup do FortiClient.")
         elif select not in self.profiles:
@@ -314,7 +350,8 @@ class VpnWindow(Gtk.ApplicationWindow):
         self.user_entry.set_text(user)
         self.pw_entry.set_text(self.pwds.get(name, user) or "")
         self.persist_check.set_active(bool(p.get("persistent")))
-        self._set_status(f"{name}: " + " → ".join(p["gateways"]))
+        n = len(p["gateways"])
+        self._set_status(f"{name}: {n} link{'s' if n > 1 else ''}")
 
     def _edit_selected(self):
         row = self.listbox.get_selected_row()
@@ -537,9 +574,9 @@ class VpnWindow(Gtk.ApplicationWindow):
         key = f"{host}:{port}"
         certs = self.config.certs
         old = certs.get(key)
-        pin = check_pin(certs, key, cert)
-        if pin in ("new", "ok"):
-            if pin == "new":
+        pin_state = check_pin(certs, key, cert)
+        if pin_state in ("new", "ok"):
+            if pin_state == "new":
                 certs[key] = cert
                 self.config.save()
                 self._log(f"Certificado de {key} registrado: {cert}")
@@ -594,7 +631,7 @@ class VpnWindow(Gtk.ApplicationWindow):
         os.close(slave)
         self.master = master
         self._log(f"Motor: {ENGINE_LABELS[s['engine']]}")
-        self._set_status(f"Autenticando no link {idx + 1} ({host}:{port})…")
+        self._set_status(f"Autenticando — {s['name']} (link {idx + 1})…")
         threading.Thread(target=self._reader, args=(s, master, self.proc),
                          daemon=True).start()
 
@@ -646,9 +683,8 @@ class VpnWindow(Gtk.ApplicationWindow):
             s["connected"] = s["ever_connected"] = True
             if self.otp_win:
                 self.otp_win.destroy()
-            gw = s["gws"][s["idx"]]
             extra = " · persistente" if s["persistent"] else ""
-            self._set_status(f"✅ Conectado — {s['name']} (link {s['idx'] + 1}: {gw}){extra}")
+            self._set_status(f"✅ Conectado — {s['name']} (link {s['idx'] + 1}){extra}")
             self._notify("VPN conectada", f"{s['name']} pelo link {s['idx'] + 1}")
         elif is_auth_failure(line):
             s["auth_failed"] = True
