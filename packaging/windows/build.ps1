@@ -176,12 +176,13 @@ vpnc-script-win.js: https://gitlab.com/openconnect/vpnc-scripts (GPL-2.0)
 & "$Stage\service\VerkomVPN-Service.exe" --selftest
 Check "autoteste do servico"
 $env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "$env:SystemRoot\Fonts"   # sem isso o modo offscreen nao acha as fontes
 $env:VERKOMVPN_SCREENSHOTS = Join-Path $Dist "screenshots"
 $env:VERKOMVPN_SELFTEST_LOG = Join-Path $Build "selftest-app.log"
 $p = Start-Process "$Stage\VerkomVPN.exe" -ArgumentList "--selftest" -Wait -PassThru
 if (Test-Path $env:VERKOMVPN_SELFTEST_LOG) { Get-Content $env:VERKOMVPN_SELFTEST_LOG }
 if ($p.ExitCode -ne 0) { throw "autoteste do app falhou (codigo $($p.ExitCode))" }
-Remove-Item Env:QT_QPA_PLATFORM, Env:VERKOMVPN_SCREENSHOTS, Env:VERKOMVPN_SELFTEST_LOG
+Remove-Item Env:QT_QPA_PLATFORM, Env:QT_QPA_FONTDIR, Env:VERKOMVPN_SCREENSHOTS, Env:VERKOMVPN_SELFTEST_LOG
 Write-Host "autoteste do app ok"
 
 if ($E2E) {
