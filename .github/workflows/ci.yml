@@ -96,6 +96,8 @@ jobs:
             choco install innosetup -y --no-progress
           }
       - name: Gerar app e servico (com teste de ponta a ponta do servico)
+        env:
+          GH_TOKEN: ${{ github.token }}   # baixar o OpenConnect da ultima Release, se preciso
         run: .\packaging\windows\build.ps1 -Step app -Msys2Root "${{ steps.msys2.outputs.msys2-location }}" -E2E
 
       # --- assinatura dos nossos .exe (antes de entrarem no instalador)

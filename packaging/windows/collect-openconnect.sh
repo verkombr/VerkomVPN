@@ -6,6 +6,8 @@ set -euo pipefail
 out="$(cygpath -u "$1")"
 mkdir -p "$out"
 oc=""
+# a lista de pacotes da imagem pode estar desatualizada
+pacman -Sy --noconfirm >/dev/null 2>&1 || true
 for env in ucrt64:mingw-w64-ucrt-x86_64-openconnect mingw64:mingw-w64-x86_64-openconnect; do
     prefix="/${env%%:*}"; pkg="${env#*:}"
     if [ ! -f "$prefix/bin/openconnect.exe" ]; then

@@ -26,6 +26,9 @@ versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 - O autoteste do Windows grava, lê e apaga uma senha de verdade e gera capturas
   da janela (artefato `screenshots-windows`).
 - A Release só publica os pacotes finais.
+- Build do Windows não depende mais só do link do OpenConnect no GitLab (que
+  sai do ar com frequência): se cair, reaproveita o OpenConnect do último
+  instalador publicado, conferido pelo `SHA256SUMS`; depois tenta o MSYS2.
 
 ## [0.6.1] - 2026-12-09
 

@@ -87,7 +87,37 @@ try {
         Copy-Item -Destination $oc
     $got = $true
 } catch {
-    Write-Host "instalador oficial indisponivel ($_); tentando o MSYS2"
+    $msg = "$_"
+    if ($msg.Length -gt 200) { $msg = $msg.Substring(0, 200) + "..." }
+    Write-Host "instalador oficial indisponivel ($msg)"
+}
+if (-not $got) {
+    # O link do GitLab cai com frequencia. Reaproveita o OpenConnect do ultimo
+    # instalador publicado do VerkomVPN, conferido contra o SHA256SUMS da Release.
+    try {
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh nao encontrado" }
+        if (-not (Get-Command innoextract -ErrorAction SilentlyContinue)) {
+            choco install innoextract -y --no-progress | Out-Null
+            $env:Path += ";$env:ProgramData\chocolatey\bin"
+        }
+        $prev = Join-Path $Build "previous-release"
+        New-Item -ItemType Directory -Force $prev | Out-Null
+        gh release download --repo verkombr/VerkomVPN -p "VerkomVPN-Setup-latest.exe" -p "SHA256SUMS" -D $prev --clobber
+        Check "download da ultima Release"
+        $sum = (Get-FileHash "$prev\VerkomVPN-Setup-latest.exe" -Algorithm SHA256).Hash.ToLower()
+        $line = Get-Content "$prev\SHA256SUMS" | Where-Object { $_ -match "VerkomVPN-Setup-latest\.exe$" }
+        if (-not $line -or ($line -split "\s+")[0].ToLower() -ne $sum) { throw "SHA-256 do instalador anterior nao confere" }
+        $x = Join-Path $Build "previous-extract"
+        innoextract -s -d $x -I "app/openconnect" "$prev\VerkomVPN-Setup-latest.exe"
+        Check "innoextract"
+        $src = Join-Path $x "app\openconnect"
+        if (-not (Test-Path "$src\openconnect.exe")) { throw "openconnect.exe nao esta no instalador anterior" }
+        Copy-Item "$src\*" $oc -Recurse -Force
+        Write-Host "::warning::OpenConnect reaproveitado da ultima Release do VerkomVPN (fonte oficial indisponivel)"
+        $got = $true
+    } catch {
+        Write-Host "ultima Release indisponivel ($_); tentando o MSYS2"
+    }
 }
 if (-not $got) {
     $env:CHERE_INVOKING = "1"
