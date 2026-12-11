@@ -57,7 +57,11 @@ VerkomVPN.exe (usuário)
   OpenConnect é fixo.
 - O OpenConnect, o `vpnc-script-win.js` e o `wintun.dll` ficam em
   `Program Files\VerkomVPN\openconnect`, onde só administradores escrevem.
-- Senhas ficam no Gerenciador de Credenciais do Windows, por usuário.
+- Senhas ficam no Gerenciador de Credenciais do Windows, por usuário. Se ele
+  recusar (política da empresa, perfil temporário), vão para
+  `%APPDATA%\VerkomVPN\senhas.dat` criptografadas com DPAPI (escopo do usuário).
+  Toda gravação é lida de volta para conferir; falhas aparecem na tela e no log,
+  sem a senha.
 - Se o app fechar ou cair, o serviço derruba o túnel.
 - O app confere quem atende o pipe antes de enviar qualquer coisa: o pipe precisa
   ter como dono a conta SYSTEM (`S-1-5-18`), o que um programa de usuário comum não consegue criar (só

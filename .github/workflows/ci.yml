@@ -132,6 +132,12 @@ jobs:
             if ($sig.Status -ne "Valid") { throw "assinatura invalida em $f" }
           }
 
+      - name: Capturas da janela (para conferir o visual)
+        uses: actions/upload-artifact@v6
+        with:
+          name: screenshots-windows
+          path: dist/screenshots/*.png
+          if-no-files-found: warn
       - name: Gerar instalador
         run: .\packaging\windows\build.ps1 -Step installer
 
@@ -183,6 +189,8 @@ jobs:
         run: eval "$CHECKOUT"
       - uses: actions/download-artifact@v7
         with:
+          # so os pacotes finais (nao os .exe enviados para assinatura nem as capturas)
+          pattern: verkomvpn-*
           path: dist
           merge-multiple: true
       - name: Notas da versao (CHANGELOG.md)

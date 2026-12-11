@@ -20,7 +20,10 @@ apague `/etc/apt/sources.list.d/verkomvpn.sources`.
 - Lista de conexões: `~/.config/verkomvpn/config.json` (Linux) ou
   `%APPDATA%\VerkomVPN\config.json` (Windows).
 - Senhas salvas: chaveiro do sistema (GNOME Keyring/KWallet) ou Gerenciador de
-  Credenciais do Windows. Nunca no arquivo de configuração e nunca no log.
+  Credenciais do Windows. Se o Windows não permitir o Gerenciador de
+  Credenciais, a senha vai para `%APPDATA%\VerkomVPN\senhas.dat`, criptografada
+  com a proteção de dados do Windows (DPAPI), que só o mesmo usuário abre.
+  Nunca no arquivo de configuração e nunca no log.
 - Log do serviço do Windows: `C:\ProgramData\VerkomVPN\service.log` (sem senhas
   nem tokens).
 

@@ -3,6 +3,30 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.7.0] - 2026-12-11
+
+### Corrigido
+- **Windows: senha não ficava salva.** O Gerenciador de Credenciais agora é
+  usado direto pela API do Windows (senha em UTF-16), e cada gravação é lida de
+  volta para conferir. Se o Windows recusar (política da empresa, perfil
+  temporário), a senha vai para um arquivo protegido com DPAPI, que só o mesmo
+  usuário do Windows abre. Se nada der certo, o app avisa na tela em vez de
+  falhar calado; antes, uma falha ao salvar a senha também perdia a edição da
+  conexão.
+
+### Alterado
+- **Novo visual no Windows:** cabeçalho com logo e estado (Desconectado /
+  Conectando / Conectado), conexões em cartão com nome e detalhes em duas
+  linhas (links, persistente, última usada, conectada), botões com texto,
+  campo de senha com botão de mostrar, botão principal em destaque e log
+  recolhido. Visual claro igual em qualquer tema do Windows.
+- "Importar backup do FortiClient" foi para o menu ☰.
+
+### CI
+- O autoteste do Windows grava, lê e apaga uma senha de verdade e gera capturas
+  da janela (artefato `screenshots-windows`).
+- A Release só publica os pacotes finais.
+
 ## [0.6.1] - 2026-12-09
 
 ### Adicionado
