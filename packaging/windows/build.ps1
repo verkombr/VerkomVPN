@@ -96,10 +96,6 @@ if (-not $got) {
     # instalador publicado do VerkomVPN, conferido contra o SHA256SUMS da Release.
     try {
         if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh nao encontrado" }
-        if (-not (Get-Command innoextract -ErrorAction SilentlyContinue)) {
-            choco install innoextract -y --no-progress | Out-Null
-            $env:Path += ";$env:ProgramData\chocolatey\bin"
-        }
         $prev = Join-Path $Build "previous-release"
         New-Item -ItemType Directory -Force $prev | Out-Null
         gh release download --repo verkombr/VerkomVPN -p "VerkomVPN-Setup-latest.exe" -p "SHA256SUMS" -D $prev --clobber
@@ -107,12 +103,28 @@ if (-not $got) {
         $sum = (Get-FileHash "$prev\VerkomVPN-Setup-latest.exe" -Algorithm SHA256).Hash.ToLower()
         $line = Get-Content "$prev\SHA256SUMS" | Where-Object { $_ -match "VerkomVPN-Setup-latest\.exe$" }
         if (-not $line -or ($line -split "\s+")[0].ToLower() -ne $sum) { throw "SHA-256 do instalador anterior nao confere" }
-        $x = Join-Path $Build "previous-extract"
-        innoextract -s -d $x -I "app/openconnect" "$prev\VerkomVPN-Setup-latest.exe"
-        Check "innoextract"
-        $src = Join-Path $x "app\openconnect"
+        # Instala em silencio numa pasta temporaria (a maquina do CI e descartavel),
+        # copia a pasta do OpenConnect e desinstala. Ferramentas de extracao como o
+        # innoextract nao abrem o formato do Inno Setup 6 recente.
+        $x = Join-Path $Build "previous-install"
+        # WaitForExit (e nao -Wait): -Wait esperaria tambem o app que o instalador abre no fim
+        $p = Start-Process "$prev\VerkomVPN-Setup-latest.exe" -PassThru -ArgumentList `
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS", "/DIR=`"$x`""
+        if (-not $p.WaitForExit(300000)) { throw "instalador anterior nao terminou em 5 minutos" }
+        Start-Sleep -Seconds 2
+        & "$env:SystemRoot\System32\taskkill.exe" /IM VerkomVPN.exe /F 2>$null | Out-Null
+        if ($p.ExitCode -ne 0) { throw "instalador anterior saiu com codigo $($p.ExitCode)" }
+        $src = Join-Path $x "openconnect"
         if (-not (Test-Path "$src\openconnect.exe")) { throw "openconnect.exe nao esta no instalador anterior" }
         Copy-Item "$src\*" $oc -Recurse -Force
+        # desinstala (o desinstalador se copia e volta na hora: espera o servico sumir)
+        if (Test-Path "$x\unins000.exe") {
+            Start-Process "$x\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" | Out-Null
+        }
+        for ($i = 0; $i -lt 60 -and ((Get-Service VerkomVPN -ErrorAction SilentlyContinue) -or (Test-Path "$x\unins000.exe")); $i++) {
+            Start-Sleep -Seconds 1
+        }
+        if (Get-Service VerkomVPN -ErrorAction SilentlyContinue) { throw "servico do instalador anterior nao foi removido" }
         Write-Host "::warning::OpenConnect reaproveitado da ultima Release do VerkomVPN (fonte oficial indisponivel)"
         $got = $true
     } catch {
