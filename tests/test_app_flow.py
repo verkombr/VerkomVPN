@@ -35,7 +35,7 @@ def _install_fake_gi():
     gi._verkom_fake = True
     gi.require_version = lambda *a: None
     repo = types.ModuleType("gi.repository")
-    for name in ("Gtk", "Gdk", "Gio", "GLib", "Secret", "GdkPixbuf"):
+    for name in ("Gtk", "Gdk", "Gio", "GLib", "Secret", "GdkPixbuf", "Pango", "Graphene"):
         mod = types.ModuleType(name)
         mod.__getattr__ = lambda n: _Any()
         setattr(repo, name, mod)

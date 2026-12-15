@@ -35,6 +35,33 @@ jobs:
       - name: Sintaxe
         run: python3 -m py_compile $(git ls-files '*.py') packaging/linux/verkomvpn packaging/linux/verkomvpn-helper
 
+  # Abre a janela do Linux numa tela virtual e salva capturas nos dois temas
+  linux-ui:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - name: GTK 4
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3-gi gir1.2-gtk-4.0 \
+            xvfb xauth fonts-dejavu-core fonts-cantarell adwaita-icon-theme >/dev/null
+      - name: Capturas da janela
+        run: |
+          export HOME="$(mktemp -d)" GSK_RENDERER=cairo PYTHONPATH="$PWD/src"
+          timeout 120 xvfb-run -a -s "-screen 0 1280x1024x24" \
+            /usr/bin/python3 -m verkomvpn.linux.app --screenshots "$GITHUB_WORKSPACE/shots"
+          ls -l "$GITHUB_WORKSPACE/shots"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: screenshots-linux
+          path: shots/*.png
+
   deb:
     needs: test
     runs-on: ubuntu-latest

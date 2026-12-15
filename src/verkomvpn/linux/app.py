@@ -10,17 +10,19 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .. import APP_ID, APP_NAME, __version__, updates  # noqa: E402
 from ..core import (ENGINE_LABELS, ENGINES, OFFLINE_RETRY, PASSWORD_REJECTED, cert_sha256, cert_spki_pin,
                     get_server_cert, is_connected_line, USER_RE, Config, check_pin, classify_prompt,  # noqa: E402
                     decide_after_exit, is_auth_failure,
-                    merge_profiles, parse_forticlient_backup, parse_gateway_list,
-                    split_gw, valid_gw)
+                    merge_profiles, parse_forticlient_backup,
+                    split_gw, THEMES, THEME_LABELS, DEFAULT_PORT, gateway_rows,
+                    parse_host_input, validate_gateway_rows)
 from . import backend  # noqa: E402
 from .paths import ICON_DIR, POLKIT_GROUP  # noqa: E402
 from .secrets import Passwords  # noqa: E402
+from .style import ThemeManager  # noqa: E402
 from .tray import (MENU_CONNECT_LAST, MENU_CONNECT_SUB, MENU_DISCONNECT, MENU_UPDATE,  # noqa: E402
                    MENU_PROFILE_BASE, MENU_QUIT, MENU_SHOW, MENU_STATUS, Tray)
 
@@ -28,7 +30,7 @@ from .tray import (MENU_CONNECT_LAST, MENU_CONNECT_SUB, MENU_DISCONNECT, MENU_UP
 class VpnWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=APP_NAME,
-                         default_width=520, default_height=700)
+                         default_width=480, default_height=740)
         self.app = app
         self.config = Config().load()
         self.cfg = self.config.data
@@ -41,6 +43,8 @@ class VpnWindow(Gtk.ApplicationWindow):
         self.otp_win = None
         self.timer = 0
         self.tray = app.tray
+        self.theme = ThemeManager()
+        self.theme.apply(self.cfg.get("theme", "system"))
 
         self._build_ui()
         self.connect("close-request", self._on_close_request)
@@ -50,36 +54,49 @@ class VpnWindow(Gtk.ApplicationWindow):
 
     # ---------------------------------------------------------------- UI --
     def _build_ui(self):
+        self.add_css_class("verkom")
         header = Gtk.HeaderBar()
-        self.edit_buttons = []
-        for icon, tip, cb in (
-            ("list-add-symbolic", "Nova conexão", lambda *_: self._edit_profile(None)),
-            ("document-edit-symbolic", "Editar conexão", lambda *_: self._edit_selected()),
-            ("user-trash-symbolic", "Excluir conexão", lambda *_: self._delete_selected()),
-        ):
-            b = Gtk.Button(icon_name=icon, tooltip_text=tip)
-            b.connect("clicked", cb)
-            header.pack_start(b)
-            self.edit_buttons.append(b)
-        open_btn = Gtk.Button(icon_name="document-open-symbolic",
-                              tooltip_text="Importar backup do FortiClient…")
-        open_btn.connect("clicked", self._on_open_backup)
+        title = Gtk.Box(spacing=10)
+        logo_path = os.path.join(ICON_DIR, "verkomvpn.png")
+        if os.path.isfile(logo_path):
+            logo = Gtk.Image.new_from_file(logo_path)
+            logo.set_pixel_size(30)
+            title.append(logo)
+        title_lbl = Gtk.Label(label=APP_NAME)
+        title_lbl.add_css_class("app-title")
+        title.append(title_lbl)
+        header.pack_start(title)
+        header.set_title_widget(Gtk.Box())   # titulo a esquerda, como no Windows
+
         menu = Gio.Menu()
+        prefs = Gio.Menu()
         engines_menu = Gio.Menu()
         for e in ENGINES:
             engines_menu.append(ENGINE_LABELS[e], f"win.default-engine::{e}")
-        menu.append_submenu("Motor padrão", engines_menu)
-        menu.append("Iniciar com o sistema", "win.autostart")
-        menu.append("Esconder a janela ao conectar", "win.hide-on-connect")
-        menu.append("Verificar atualizações automaticamente", "win.auto-update")
-        menu.append("Verificar atualizações agora", "win.check-update")
-        menu.append("Copiar diagnóstico", "win.diagnostics")
-        menu.append(f"Sobre o {APP_NAME}", "win.about")
+        theme_menu = Gio.Menu()
+        for key in THEMES:
+            theme_menu.append(THEME_LABELS[key], f"win.theme::{key}")
+        prefs.append_submenu("Tema", theme_menu)
+        prefs.append_submenu("Motor padrão", engines_menu)
+        prefs.append("Iniciar com o sistema", "win.autostart")
+        prefs.append("Esconder a janela ao conectar", "win.hide-on-connect")
+        prefs.append("Verificar atualizações automaticamente", "win.auto-update")
+        menu.append_section(None, prefs)
+        tools = Gio.Menu()
+        tools.append("Importar backup do FortiClient…", "win.import")
+        tools.append("Verificar atualizações agora", "win.check-update")
+        tools.append("Copiar diagnóstico", "win.diagnostics")
+        menu.append_section(None, tools)
+        about_sec = Gio.Menu()
+        about_sec.append(f"Sobre o {APP_NAME}", "win.about")
+        menu.append_section(None, about_sec)
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                   tooltip_text="Menu")
         header.pack_end(menu_btn)
-        header.pack_end(open_btn)
-        self.edit_buttons.append(open_btn)
+        self.pill = Gtk.Label(valign=Gtk.Align.CENTER)
+        self.pill.add_css_class("pill")
+        header.pack_end(self.pill)
+        self.set_titlebar(header)
 
         act = Gio.SimpleAction.new_stateful("autostart", None,
                                             GLib.Variant("b", autostart_enabled()))
@@ -89,100 +106,170 @@ class VpnWindow(Gtk.ApplicationWindow):
                                             GLib.Variant("s", self.config.default_engine()))
         eng.connect("change-state", self._on_default_engine)
         self.add_action(eng)
-        about = Gio.SimpleAction.new("about", None)
-        about.connect("activate", self._on_about)
-        self.add_action(about)
+        th = Gio.SimpleAction.new_stateful("theme", GLib.VariantType.new("s"),
+                                           GLib.Variant("s", self.cfg.get("theme", "system")))
+        th.connect("change-state", self._on_theme)
+        self.add_action(th)
+        for name, cb in (("about", self._on_about),
+                         ("import", self._on_open_backup),
+                         ("diagnostics", lambda *_: self._copy_diagnostics()),
+                         ("check-update", lambda *_: self._check_updates(manual=True))):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", cb)
+            self.add_action(a)
         for name, key in (("hide-on-connect", "hide_on_connect"), ("auto-update", "check_updates")):
             a = Gio.SimpleAction.new_stateful(name, None,
                                               GLib.Variant("b", self.cfg.get(key, True)))
             a.connect("change-state", self._on_bool_pref, key)
             self.add_action(a)
-        diag = Gio.SimpleAction.new("diagnostics", None)
-        diag.connect("activate", lambda *_: self._copy_diagnostics())
-        self.add_action(diag)
-        chk = Gio.SimpleAction.new("check-update", None)
-        chk.connect("activate", lambda *_: self._check_updates(manual=True))
-        self.add_action(chk)
-        title = Gtk.Box(spacing=8)
-        logo_path = os.path.join(ICON_DIR, "verkomvpn.png")
-        if os.path.isfile(logo_path):
-            logo = Gtk.Image.new_from_file(logo_path)
-            logo.set_pixel_size(32)
-            title.append(logo)
-        title_lbl = Gtk.Label(label=APP_NAME)
-        title_lbl.add_css_class("title")
-        title.append(title_lbl)
-        header.set_title_widget(title)
-        self.set_titlebar(header)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                       margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                       margin_top=4, margin_bottom=12, margin_start=16, margin_end=16)
+        root.add_css_class("root")
         self.set_child(root)
 
+        # aviso de atualizacao
         self.update_info = None
         self.update_bar = Gtk.Box(spacing=8, visible=False)
-        self.update_bar.add_css_class("card")
-        self.update_label = Gtk.Label(xalign=0, hexpand=True, wrap=True, margin_start=8)
-        self.update_btn = Gtk.Button(label="Atualizar")
-        self.update_btn.add_css_class("suggested-action")
+        self.update_bar.add_css_class("update-bar")
+        self.update_label = Gtk.Label(xalign=0, hexpand=True, wrap=True, margin_start=10,
+                                      margin_top=6, margin_bottom=6)
+        self.update_btn = Gtk.Button(label="Atualizar", valign=Gtk.Align.CENTER)
+        self.update_btn.add_css_class("small")
         self.update_btn.connect("clicked", lambda *_: self._start_update())
-        later = Gtk.Button(label="Depois", margin_end=6)
+        later = Gtk.Button(label="Depois", margin_end=6, valign=Gtk.Align.CENTER)
+        later.add_css_class("flat")
         later.connect("clicked", lambda *_: self.update_bar.set_visible(False))
         for w in (self.update_label, self.update_btn, later):
             self.update_bar.append(w)
         root.append(self.update_bar)
 
+        # cartao: conexoes
+        conns = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, vexpand=True)
+        conns.add_css_class("card")
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12,
+                        margin_bottom=10, margin_start=12, margin_end=12, vexpand=True)
+        conns.append(inner)
+        head = Gtk.Box(spacing=6)
+        sec = Gtk.Label(label="Conexões", xalign=0, hexpand=True)
+        sec.add_css_class("section")
+        head.append(sec)
+        self.edit_buttons = []
+        for text, tip, cb, cls in (
+            ("＋ Nova", "Nova conexão", lambda *_: self._edit_profile(None), "small"),
+            ("Editar", "Editar a conexão selecionada", lambda *_: self._edit_selected(), "small"),
+            ("Excluir", "Excluir a conexão selecionada", lambda *_: self._delete_selected(), "small-danger"),
+        ):
+            b = Gtk.Button(label=text, tooltip_text=tip, valign=Gtk.Align.CENTER)
+            b.add_css_class("small")
+            b.add_css_class(cls)
+            b.connect("clicked", cb)
+            head.append(b)
+            self.edit_buttons.append(b)
+        inner.append(head)
         self.search = Gtk.SearchEntry(placeholder_text="Buscar cliente…")
         self.search.connect("search-changed", lambda *_: self.listbox.invalidate_filter())
-        root.append(self.search)
-
+        inner.append(self.search)
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
-        self.listbox.add_css_class("boxed-list")
+        self.listbox.add_css_class("profiles")
         self.listbox.set_filter_func(self._filter_row)
         self.listbox.connect("row-selected", self._on_row_selected)
         self.listbox.set_activate_on_single_click(False)  # conecta so com clique duplo
         self.listbox.connect("row-activated", lambda *_: self._on_connect_clicked())
-        scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=220)
-        scroll.set_child(self.listbox)
-        root.append(scroll)
+        self.list_scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=200,
+                                              hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.list_scroll.set_child(self.listbox)
+        inner.append(self.list_scroll)
+        self.empty_l = Gtk.Label(label="Nenhuma conexão ainda.\nClique em ＋ Nova ou importe o "
+                                       "backup do FortiClient (menu ☰).",
+                                 justify=Gtk.Justification.CENTER, wrap=True, vexpand=True,
+                                 visible=False)
+        self.empty_l.add_css_class("hint")
+        inner.append(self.empty_l)
+        root.append(conns)
 
-        grid = Gtk.Grid(column_spacing=8, row_spacing=6)
-        grid.attach(Gtk.Label(label="Usuário", xalign=0), 0, 0, 1, 1)
-        self.user_entry = Gtk.Entry(hexpand=True)
+        # cartao: acesso
+        acc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        acc.add_css_class("card")
+        ai = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12,
+                     margin_bottom=12, margin_start=12, margin_end=12)
+        acc.append(ai)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        grid.attach(Gtk.Label(label="Usuário", xalign=1), 0, 0, 1, 1)
+        self.user_entry = Gtk.Entry(hexpand=True, placeholder_text="usuário da VPN")
         grid.attach(self.user_entry, 1, 0, 1, 1)
-        grid.attach(Gtk.Label(label="Senha", xalign=0), 0, 1, 1, 1)
-        self.pw_entry = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True)
+        grid.attach(Gtk.Label(label="Senha", xalign=1), 0, 1, 1, 1)
+        self.pw_entry = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True,
+                                          placeholder_text="senha")
         self.pw_entry.connect("activate", lambda *_: self._on_connect_clicked())
         grid.attach(self.pw_entry, 1, 1, 1, 1)
-        self.remember = Gtk.CheckButton(label="Salvar senha nesta conexão",
-                                        active=Passwords.available,
+        ai.append(grid)
+        opts = Gtk.Box(spacing=12)
+        self.remember = Gtk.CheckButton(label="Salvar senha", active=Passwords.available,
                                         sensitive=Passwords.available)
-        if not Passwords.available:
-            self.remember.set_tooltip_text("Chaveiro do sistema indisponível: "
-                                           "a senha será pedida a cada conexão.")
-        grid.attach(self.remember, 1, 2, 1, 1)
-        self.persist_check = Gtk.CheckButton(
-            label="Conexão persistente (reconectar se cair)")
-        grid.attach(self.persist_check, 1, 3, 1, 1)
-        root.append(grid)
-
+        self.remember.set_tooltip_text("Guarda a senha no chaveiro do sistema"
+                                       if Passwords.available else
+                                       "Chaveiro do sistema indisponível: a senha será pedida "
+                                       "a cada conexão.")
+        self.persist_check = Gtk.CheckButton(label="Reconectar se cair",
+                                             tooltip_text="Conexão persistente")
+        opts.append(self.remember)
+        opts.append(self.persist_check)
+        ai.append(opts)
         self.btn = Gtk.Button(label="Conectar")
-        self.btn.add_css_class("suggested-action")
+        self.btn.add_css_class("primary")
         self.btn.connect("clicked", lambda *_: self._on_connect_clicked())
-        root.append(self.btn)
-
+        ai.append(self.btn)
         self.status = Gtk.Label(label="Desconectado", xalign=0, wrap=True)
-        root.append(self.status)
+        self.status.add_css_class("status")
+        ai.append(self.status)
+        root.append(acc)
 
+        # log recolhido
         self.log_buf = Gtk.TextBuffer()
         self.log_view = Gtk.TextView(buffer=self.log_buf, editable=False,
                                      cursor_visible=False, monospace=True,
-                                     wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        log_scroll = Gtk.ScrolledWindow(min_content_height=160)
+                                     wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=6,
+                                     bottom_margin=6, left_margin=8, right_margin=8)
+        self.log_view.add_css_class("log")
+        log_scroll = Gtk.ScrolledWindow(min_content_height=150, margin_top=6)
+        log_scroll.add_css_class("log-frame")
         log_scroll.set_child(self.log_view)
-        expander = Gtk.Expander(label="Log")
+        expander = Gtk.Expander(label="Detalhes da conexão (log)")
         expander.set_child(log_scroll)
         root.append(expander)
+        self._paint_state()
+
+    def _paint_state(self):
+        """Selo do cabecalho, botao principal e bolinha da conexao ativa."""
+        s = self.sess
+        if s is None:
+            state, text = "off", "Desconectado"
+        elif s["connected"]:
+            state, text = "on", "Conectado"
+        else:
+            state, text = "busy", "Conectando…"
+        self.pill.set_label(f"●  {text}")
+        for c in ("off", "busy", "on"):
+            self.pill.remove_css_class(c)
+        self.pill.add_css_class(state)
+        i = 0
+        while (row := self.listbox.get_row_at_index(i)) is not None:
+            i += 1
+            live = s is not None and s["name"] == row.vpn_name
+            row_state = ("on" if s["connected"] else "busy") if live else ""
+            sub = row.base_sub
+            if row_state:
+                sub = ("conectado" if row_state == "on" else "conectando…") + (f" · {sub}" if sub else "")
+            row.sub_label.set_label(sub)
+            row.dot.set_visible(bool(row_state))
+            for c in ("dot-on", "dot-busy"):
+                row.dot.remove_css_class(c)
+            if row_state:
+                row.dot.add_css_class("dot-" + row_state)
+                row.add_css_class("active")
+            else:
+                row.remove_css_class("active")
 
     def _filter_row(self, row):
         q = self.search.get_text().strip().lower()
@@ -194,6 +281,8 @@ class VpnWindow(Gtk.ApplicationWindow):
         return False
 
     def _update_tray(self):
+        if hasattr(self, "pill"):
+            self._paint_state()
         s = self.sess
         if s and s["connected"]:
             icon = "verkomvpn-on"
@@ -268,6 +357,12 @@ class VpnWindow(Gtk.ApplicationWindow):
         return False
 
     # ------------------------------------------------------ preferencias --
+    def _on_theme(self, action, value):
+        action.set_state(value)
+        self.cfg["theme"] = value.get_string()
+        self.config.save()
+        self.theme.apply(self.cfg["theme"])
+
     def _on_bool_pref(self, action, value, key):
         action.set_state(value)
         self.cfg[key] = value.get_boolean()
@@ -425,12 +520,11 @@ class VpnWindow(Gtk.ApplicationWindow):
         self.btn.set_sensitive(True)
         if busy:
             self.btn.set_label("Desconectar")
-            self.btn.remove_css_class("suggested-action")
-            self.btn.add_css_class("destructive-action")
+            self.btn.add_css_class("stop")
         else:
             self.btn.set_label("Conectar")
-            self.btn.remove_css_class("destructive-action")
-            self.btn.add_css_class("suggested-action")
+            self.btn.remove_css_class("stop")
+        self._paint_state()
 
     # ------------------------------------------------------------ conexoes --
     def _profiles(self):
@@ -463,27 +557,38 @@ class VpnWindow(Gtk.ApplicationWindow):
             p = self.profiles[name]
             row = Gtk.ListBoxRow()
             row.vpn_name = name
-            box = Gtk.Box(spacing=6)
-            box.append(Gtk.Label(label=name, xalign=0, hexpand=True, margin_top=6,
-                                 margin_bottom=6, margin_start=8))
-            tags = []
-            if len(p["gateways"]) > 1:
-                tags.append(f"{len(p['gateways'])} links")
+            n = len(p["gateways"])
+            tags = [f"{n} link{'s' if n != 1 else ''}"]
             if p.get("persistent"):
                 tags.append("persistente")
             if p.get("engine") in ENGINES and p["engine"] != self.config.default_engine():
                 tags.append(ENGINE_LABELS[p["engine"]])
-            if tags:
-                sub = Gtk.Label(label=" · ".join(tags), margin_end=8)
-                sub.add_css_class("dim-label")
-                box.append(sub)
+            if name == self.cfg.get("last"):
+                tags.append("última usada")
+            row.base_sub = " · ".join(tags)
+            box = Gtk.Box(spacing=8)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+            t = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            t.add_css_class("row-title")
+            row.sub_label = Gtk.Label(label=row.base_sub, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            row.sub_label.add_css_class("row-sub")
+            texts.append(t)
+            texts.append(row.sub_label)
+            box.append(texts)
+            row.dot = Gtk.Label(label="●", visible=False, valign=Gtk.Align.CENTER)
+            box.append(row.dot)
+            row.set_tooltip_text(name)
             row.set_child(box)
             self.listbox.append(row)
             if name == select:
                 self.listbox.select_row(row)
+        empty = not self.profiles
+        self.empty_l.set_visible(empty)
+        self.list_scroll.set_visible(not empty)
+        self.search.set_visible(not empty)
         self._update_tray()
-        if not self.profiles:
-            self._set_status("Nenhuma conexão. Use + para criar ou importe o backup do FortiClient.")
+        if empty:
+            self._set_status("Desconectado")
         elif select not in self.profiles:
             self._set_status(f"{len(self.profiles)} conexões.")
 
@@ -534,50 +639,134 @@ class VpnWindow(Gtk.ApplicationWindow):
     def _edit_profile(self, name):
         """name=None cria uma conexao nova."""
         p = self._profiles().get(name, {"gateways": [], "user": ""})
-        win = Gtk.Window(transient_for=self, modal=True, default_width=440,
+        win = Gtk.Window(transient_for=self, modal=True, default_width=540,
                          title="Editar conexão" if name else "Nova conexão")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=16,
-                      margin_bottom=16, margin_start=16, margin_end=16)
+        win.add_css_class("verkom")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14,
+                      margin_bottom=14, margin_start=16, margin_end=16)
+        box.add_css_class("root")
         win.set_child(box)
 
-        box.append(Gtk.Label(label="Nome do cliente", xalign=0))
-        name_e = Gtk.Entry(text=name or "")
-        box.append(name_e)
+        def card():
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            c.add_css_class("card")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12,
+                            margin_bottom=12, margin_start=14, margin_end=14)
+            c.append(inner)
+            box.append(c)
+            return inner
 
-        box.append(Gtk.Label(label="Usuário", xalign=0))
-        user_e = Gtk.Entry(text=p.get("user") or "")
-        box.append(user_e)
-
-        box.append(Gtk.Label(label="Senha (deixe em branco para perguntar ao conectar)",
-                             xalign=0, wrap=True))
-        pw_e = Gtk.PasswordEntry(show_peek_icon=True)
+        c1 = card()
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        name_e = Gtk.Entry(text=name or "", hexpand=True, placeholder_text="ex.: Prefeitura de Exemplo")
+        user_e = Gtk.Entry(text=p.get("user") or "", placeholder_text="usuário da VPN")
+        pw_e = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="em branco: perguntar ao conectar")
         if name:
             pw_e.set_text(self.pwds.get(name, p.get("user")) or "")
-        box.append(pw_e)
-
-        box.append(Gtk.Label(label="Gateways — um por linha (host:porta), "
-                                   "na ordem em que devem ser tentados",
-                             xalign=0, wrap=True))
-        gw_buf = Gtk.TextBuffer(text="\n".join(p["gateways"]))
-        gw_view = Gtk.TextView(buffer=gw_buf, monospace=True, top_margin=6, bottom_margin=6,
-                               left_margin=6, right_margin=6)
-        gw_scroll = Gtk.ScrolledWindow(min_content_height=120, vexpand=True)
-        gw_scroll.set_child(gw_view)
-        gw_scroll.add_css_class("frame")
-        box.append(gw_scroll)
-
-        persist = Gtk.CheckButton(label="Conexão persistente (reconectar se cair)",
-                                  active=bool(p.get("persistent")))
-        box.append(persist)
-
-        box.append(Gtk.Label(label="Motor", xalign=0))
         engine_values = [None, *ENGINES]
         engine_dd = Gtk.DropDown.new_from_strings(
             [f"Padrão ({ENGINE_LABELS[self.config.default_engine()]})"]
             + [ENGINE_LABELS[e] for e in ENGINES])
         engine_dd.set_selected(engine_values.index(p.get("engine"))
                                if p.get("engine") in ENGINES else 0)
-        box.append(engine_dd)
+        for i, (label, w) in enumerate((("Nome", name_e), ("Usuário", user_e), ("Senha", pw_e),
+                                        ("Motor", engine_dd))):
+            grid.attach(Gtk.Label(label=label, xalign=1), 0, i, 1, 1)
+            grid.attach(w, 1, i, 1, 1)
+        c1.append(grid)
+
+        c2 = card()
+        t = Gtk.Label(label="Links (servidores)", xalign=0)
+        t.add_css_class("section")
+        c2.append(t)
+        hint = Gtk.Label(label="O app tenta um link por vez, de cima para baixo, e usa o primeiro "
+                               "que responder. A senha só é enviada ao link que respondeu.",
+                         xalign=0, wrap=True, max_width_chars=60)
+        hint.add_css_class("muted")
+        c2.append(hint)
+        links_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        c2.append(links_box)
+        rows = []
+        add_btn = Gtk.Button(label="＋ Adicionar link de reserva", halign=Gtk.Align.START)
+        add_btn.add_css_class("small")
+        c2.append(add_btn)
+        persist = Gtk.CheckButton(label="Reconectar se a conexão cair (persistente)",
+                                  active=bool(p.get("persistent")))
+        c2.append(persist)
+
+        def split_pasted(r):
+            host, port = parse_host_input(r["host"].get_text())
+            if host != r["host"].get_text():
+                r["host"].set_text(host)
+            if port:
+                r["port"].set_value(port)
+
+        def refresh():
+            n = len(rows)
+            for i, r in enumerate(rows):
+                r["badge"].set_label("Principal" if i == 0 else f"Reserva {i}")
+                r["up"].set_sensitive(i > 0)
+                r["down"].set_sensitive(i < n - 1)
+            add_btn.set_sensitive(n < 10)
+
+        def move(r, delta):
+            i = rows.index(r)
+            j = i + delta
+            if not 0 <= j < len(rows):
+                return
+            rows[i], rows[j] = rows[j], rows[i]
+            links_box.reorder_child_after(r["w"], rows[j - 1]["w"] if j > 0 else None)
+            refresh()
+
+        def remove(r):
+            if len(rows) == 1:
+                r["host"].set_text("")
+                r["port"].set_value(DEFAULT_PORT)
+                return
+            rows.remove(r)
+            links_box.remove(r["w"])
+            refresh()
+
+        def add_row(host, port, focus=False):
+            if len(rows) >= 10:
+                return
+            w = Gtk.Box(spacing=6)
+            badge = Gtk.Label(xalign=0)
+            badge.add_css_class("link-badge")
+            host_e = Gtk.Entry(text=host, hexpand=True,
+                               placeholder_text="vpn.cliente.com.br ou 203.0.113.10")
+            sep = Gtk.Label(label=":")
+            sep.add_css_class("muted")
+            port_s = Gtk.SpinButton.new_with_range(1, 65535, 1)
+            port_s.set_value(int(port or DEFAULT_PORT))
+            port_s.set_digits(0)
+            port_s.set_width_chars(5)
+            port_s.set_tooltip_text("Porta")
+            r = {"w": w, "badge": badge, "host": host_e, "port": port_s}
+            buttons = []
+            for icon, tip, cb in (("go-up-symbolic", "Tentar antes", lambda *_: move(r, -1)),
+                                  ("go-down-symbolic", "Tentar depois", lambda *_: move(r, +1)),
+                                  ("window-close-symbolic", "Remover este link", lambda *_: remove(r))):
+                b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER)
+                b.add_css_class("icon-btn")
+                b.connect("clicked", cb)
+                buttons.append(b)
+            r["up"], r["down"], _ = buttons
+            focus_ctl = Gtk.EventControllerFocus()
+            focus_ctl.connect("leave", lambda *_: split_pasted(r))
+            host_e.add_controller(focus_ctl)
+            host_e.connect("activate", lambda *_: split_pasted(r))
+            for x in (badge, host_e, sep, port_s, *buttons):
+                w.append(x)
+            rows.append(r)
+            links_box.append(w)
+            refresh()
+            if focus:
+                host_e.grab_focus()
+
+        for host, port in gateway_rows(p["gateways"]) or [("", DEFAULT_PORT)]:
+            add_row(host, port)
+        add_btn.connect("clicked", lambda *_: add_row("", DEFAULT_PORT, focus=True))
 
         err = Gtk.Label(xalign=0, wrap=True)
         err.add_css_class("error")
@@ -585,8 +774,10 @@ class VpnWindow(Gtk.ApplicationWindow):
 
         btns = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         cancel = Gtk.Button(label="Cancelar")
+        cancel.add_css_class("secondary")
         save = Gtk.Button(label="Salvar")
-        save.add_css_class("suggested-action")
+        save.add_css_class("primary")
+        save.set_size_request(120, -1)
         btns.append(cancel)
         btns.append(save)
         box.append(btns)
@@ -594,9 +785,6 @@ class VpnWindow(Gtk.ApplicationWindow):
         def on_save(*_):
             new_name = name_e.get_text().strip()
             user = user_e.get_text().strip()
-            text = gw_buf.get_text(gw_buf.get_start_iter(), gw_buf.get_end_iter(), False)
-            gws = parse_gateway_list(text)
-            bad = [g for g in gws if not valid_gw(g)]
             profiles = self._profiles()
             if not new_name:
                 err.set_text("Informe o nome.")
@@ -604,11 +792,12 @@ class VpnWindow(Gtk.ApplicationWindow):
             if new_name != name and new_name in profiles:
                 err.set_text("Já existe uma conexão com esse nome.")
                 return
-            if not gws:
-                err.set_text("Informe pelo menos um gateway.")
-                return
-            if bad:
-                err.set_text("Gateway inválido: " + ", ".join(bad))
+            for r in rows:
+                split_pasted(r)
+            gws, error = validate_gateway_rows(
+                [(r["host"].get_text(), r["port"].get_value_as_int()) for r in rows])
+            if error:
+                err.set_text(error)
                 return
             if user and not USER_RE.match(user):
                 err.set_text("Usuário inválido.")
@@ -623,14 +812,16 @@ class VpnWindow(Gtk.ApplicationWindow):
             engine = engine_values[engine_dd.get_selected()]
             if engine:
                 profiles[new_name]["engine"] = engine
-            self.pwds.set(new_name, pw_e.get_text())
             self.config.save()
+            self.pwds.set(new_name, pw_e.get_text())
             win.destroy()
             self._reload_list(new_name)
 
         save.connect("clicked", on_save)
         cancel.connect("clicked", lambda *_: win.destroy())
+        win.rows = rows   # para o autoteste
         win.present()
+        return win
 
     # ------------------------------------------------------------- sessao --
     def _on_connect_clicked(self):
@@ -1107,9 +1298,94 @@ class App(Gtk.Application):
         self.win.present()
 
 
+def _snap(widget, path):
+    """Salva o que o widget mostra num PNG (capturas do CI)."""
+    gi.require_version("Graphene", "1.0")
+    from gi.repository import Graphene
+    w, h = widget.get_width(), widget.get_height()
+    paintable = Gtk.WidgetPaintable.new(widget)
+    snap = Gtk.Snapshot.new()
+    paintable.snapshot(snap, w, h)
+    node = snap.to_node()
+    if node is None:
+        raise RuntimeError(f"nada desenhado em {path}")
+    texture = widget.get_native().get_renderer().render_texture(
+        node, Graphene.Rect().init(0, 0, w, h))
+    texture.save_to_png(path)
+
+
+def screenshots(out):
+    """Abre a janela com conexoes de exemplo e salva capturas nos dois temas.
+
+    Roda no CI (xvfb). Nao usa a bandeja nem o chaveiro e nao conecta em nada.
+    """
+    os.makedirs(out, exist_ok=True)
+
+    class NoTray:
+        available = False
+        on_activate = on_menu = None
+
+        def update(self, *a, **k):
+            pass
+
+    app = Gtk.Application(application_id=APP_ID + ".Capturas",
+                          flags=Gio.ApplicationFlags.NON_UNIQUE)
+    result = {"rc": 1}
+
+    def activate(a):
+        Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(ICON_DIR)
+        a.tray = NoTray()
+        w = VpnWindow(a)
+        for name, n, persist in (("Prefeitura Exemplo", 3, True), ("Hospital Central", 1, False),
+                                 ("Escritório Matriz", 2, False), ("Cliente Demonstração", 1, True)):
+            w._profiles()[name] = {"gateways": [f"vpn{i}.exemplo.com:{4443 + i}" for i in range(n)],
+                                   "user": "usuario", "persistent": persist}
+        w.cfg["last"] = "Prefeitura Exemplo"
+        w._reload_list("Prefeitura Exemplo")
+        w.pw_entry.set_text("senha-exemplo")
+        w.present()
+        steps = []
+        for mode, tag in (("light", "claro"), ("dark", "escuro")):
+            steps += [
+                lambda mode=mode: w.theme.apply(mode),
+                lambda tag=tag: _snap(w, os.path.join(out, f"{tag}-1-desconectado.png")),
+                lambda: (setattr(w, "sess", {"name": "Prefeitura Exemplo", "connected": True}),
+                         w._set_busy(True),
+                         w._set_status("✅ Conectado — Prefeitura Exemplo (link 1)")),
+                lambda tag=tag: _snap(w, os.path.join(out, f"{tag}-2-conectado.png")),
+                lambda: (setattr(w, "sess", None), w._set_busy(False),
+                         setattr(w, "editor", w._edit_profile("Prefeitura Exemplo"))),
+                lambda tag=tag: _snap(w.editor, os.path.join(out, f"{tag}-3-editar.png")),
+                lambda: w.editor.destroy(),
+            ]
+
+        def run_next():
+            try:
+                steps.pop(0)()
+            except Exception:      # noqa: BLE001 - registra e encerra com erro
+                import traceback
+                traceback.print_exc()
+                a.quit()
+                return False
+            if steps:
+                return True
+            result["rc"] = 0
+            print("capturas salvas em", out)
+            a.quit()
+            return False
+
+        GLib.timeout_add(700, run_next)
+
+    app.connect("activate", activate)
+    app.run([])
+    return result["rc"]
+
+
 def main(argv=None):
     import sys
     argv = list(sys.argv if argv is None else argv)
+    if "--screenshots" in argv:
+        return screenshots(argv[argv.index("--screenshots") + 1])
     hidden = "--hidden" in argv
     argv = [a for a in argv if a != "--hidden"]
     if "--version" in argv:

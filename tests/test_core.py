@@ -202,3 +202,37 @@ class ForticlientImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GatewayEditorTests(unittest.TestCase):
+    def test_parse_host_input(self):
+        from verkomvpn.core import parse_host_input
+        self.assertEqual(parse_host_input(" vpn.cliente.com "), ("vpn.cliente.com", None))
+        self.assertEqual(parse_host_input("vpn.cliente.com:4443"), ("vpn.cliente.com", 4443))
+        self.assertEqual(parse_host_input("https://vpn.cliente.com:10443/remote/login?lang=pt"),
+                         ("vpn.cliente.com", 10443))
+        self.assertEqual(parse_host_input("https://203.0.113.5/"), ("203.0.113.5", None))
+
+    def test_rows_roundtrip(self):
+        from verkomvpn.core import gateway_rows, validate_gateway_rows
+        rows = gateway_rows(["a.exemplo.com:4443", "b.exemplo.com"])
+        self.assertEqual(rows, [("a.exemplo.com", 4443), ("b.exemplo.com", 443)])
+        self.assertEqual(validate_gateway_rows(rows),
+                         (["a.exemplo.com:4443", "b.exemplo.com:443"], None))
+
+    def test_validation_errors(self):
+        from verkomvpn.core import validate_gateway_rows
+        self.assertIsNotNone(validate_gateway_rows([])[1])
+        self.assertIsNotNone(validate_gateway_rows([("", 443)])[1])
+        self.assertIn("Link 2", validate_gateway_rows([("a.com", 443), ("x y", 443)])[1])
+        self.assertIn("repetido", validate_gateway_rows([("a.com", 443), ("A.com", 443)])[1])
+        # linhas vazias no meio sao ignoradas
+        self.assertEqual(validate_gateway_rows([("a.com", 1), ("", 443), ("b.com", 2)])[0],
+                         ["a.com:1", "b.com:2"])
+        self.assertIsNotNone(validate_gateway_rows([("a.com", 70000)])[1])
+
+
+class ThemeTests(unittest.TestCase):
+    def test_same_keys_in_both_themes(self):
+        from verkomvpn import theme
+        self.assertEqual(set(theme.LIGHT), set(theme.DARK))

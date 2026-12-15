@@ -156,6 +156,68 @@ def parse_gateway_list(text):
     return [g.strip() for g in re.split(r"[\n;,]", text) if g.strip()]
 
 
+DEFAULT_PORT = 443
+
+
+def parse_host_input(text, default_port=DEFAULT_PORT):
+    """O que a pessoa digitou ou colou no campo "Servidor" -> (host, porta ou None).
+
+    Aceita "vpn.cliente.com", "vpn.cliente.com:4443", "https://vpn.cliente.com:4443/remote/login"
+    e "[2001:db8::1]:443". A porta so vem quando estava no texto.
+    """
+    t = text.strip()
+    t = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", t)   # https://
+    t = t.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in t:
+        t = t.rsplit("@", 1)[1]
+    m = re.fullmatch(r"\[([0-9a-fA-F:.]+)\](?::(\d{1,5}))?", t)
+    if m:
+        return m.group(1), int(m.group(2)) if m.group(2) else None
+    if t.count(":") == 1:
+        host, port = t.split(":")
+        if port.isdigit():
+            return host, int(port)
+        return host, None
+    return t, None
+
+
+def join_gw(host, port):
+    host = host.strip()
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def gateway_rows(gws):
+    """Lista salva -> [(host, porta)] para o editor."""
+    rows = []
+    for g in gws:
+        host, port = parse_host_input(g)
+        rows.append((host, port or DEFAULT_PORT))
+    return rows
+
+
+def validate_gateway_rows(rows):
+    """[(host, porta)] do editor -> (lista para salvar, erro ou None)."""
+    out, seen = [], set()
+    for i, (host, port) in enumerate(rows, 1):
+        host = (host or "").strip()
+        if not host:
+            continue
+        gw = join_gw(host, port)
+        if not valid_gw(gw):
+            return None, f"Link {i}: servidor inválido ({host})."
+        if gw.lower() in seen:
+            return None, f"Link {i}: repetido."
+        seen.add(gw.lower())
+        out.append(gw)
+    if not out:
+        return None, "Informe pelo menos um link (servidor)."
+    return out, None
+
+
+THEMES = ("system", "light", "dark")
+THEME_LABELS = {"system": "Automático (igual ao sistema)", "light": "Claro", "dark": "Escuro"}
+
+
 def get_server_cert(host, port, timeout=PROBE_TIMEOUT):
     """Conecta, faz o TLS e devolve o certificado do gateway (DER)."""
     ctx = ssl.create_default_context()

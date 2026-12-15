@@ -3,6 +3,28 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.8.0] - 2026-12-15
+
+### Adicionado
+- **Editor de links**: no lugar do texto livre, cada link tem o campo do
+  servidor e o da porta, com botões para mudar a ordem (Principal, Reserva 1,
+  Reserva 2…) e remover. Colar `servidor:porta` ou o endereço inteiro do
+  navegador (`https://vpn.cliente.com:4443/remote/login`) separa a porta
+  sozinho. Links repetidos ou inválidos são apontados pelo número.
+- **Tema claro, escuro ou automático** (menu ☰ → Tema), no Windows e no Linux.
+  O automático acompanha o sistema, inclusive quando ele troca.
+
+### Alterado
+- **Linux com o mesmo visual do Windows**: cabeçalho com logo e estado,
+  conexões em cartão com nome e detalhes em duas linhas, botões com texto,
+  botão principal em destaque e log recolhido. As cores ficam num lugar só
+  (`theme.py`) para as duas versões continuarem iguais.
+- Linux: "Importar backup do FortiClient" foi para o menu ☰.
+
+### CI
+- Capturas da janela do Linux (artefato `screenshots-linux`) e, no Windows,
+  capturas nos dois temas e do editor.
+
 ## [0.7.0] - 2026-12-11
 
 ### Corrigido

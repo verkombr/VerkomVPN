@@ -5,17 +5,17 @@ import sys
 import threading
 
 from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon,
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QFont, QFontMetrics, QIcon,
                            QPainter, QPalette, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QPushButton, QSystemTrayIcon,
-                               QStyle, QStyledItemDelegate, QToolButton,
+                               QSpinBox, QStyle, QStyledItemDelegate, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__, core, updates
+from .. import APP_NAME, __version__, core, theme, updates
 from ..session import Session
 from . import autostart, paths
 from .client import ServiceBackend
@@ -52,57 +52,191 @@ class QtLoop(QObject):
 
 
 # ----------------------------------------------------------- dialogos ------
+class LinksEditor(QWidget):
+    """Lista de links (servidor + porta), na ordem em que sao tentados."""
+
+    MAX = 10
+
+    def __init__(self, gateways):
+        super().__init__()
+        self.setObjectName("linksBox")
+        self.rows = []
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        self.box = QVBoxLayout()
+        self.box.setSpacing(6)
+        outer.addLayout(self.box)
+        self.add_btn = QPushButton("＋ Adicionar link de reserva")
+        self.add_btn.setObjectName("small")
+        self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_btn.clicked.connect(lambda: self.add_row("", core.DEFAULT_PORT, focus=True))
+        outer.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        for host, port in core.gateway_rows(gateways) or [("", core.DEFAULT_PORT)]:
+            self.add_row(host, port)
+
+    def add_row(self, host, port, focus=False):
+        if len(self.rows) >= self.MAX:
+            return
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        badge = QLabel()
+        badge.setObjectName("linkBadge")
+        host_e = QLineEdit(host)
+        host_e.setPlaceholderText("vpn.cliente.com.br ou 203.0.113.10")
+        port_s = QSpinBox()
+        port_s.setRange(1, 65535)
+        port_s.setValue(int(port or core.DEFAULT_PORT))
+        port_s.setFixedWidth(78)
+        port_s.setToolTip("Porta")
+        port_s.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        up, down, rm = (QToolButton() for _ in range(3))
+        for b, text, tip in ((up, "↑", "Tentar antes"), (down, "↓", "Tentar depois"),
+                             (rm, "✕", "Remover este link")):
+            b.setObjectName("icon")
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        for x in (badge, host_e):
+            h.addWidget(x)
+        h.setStretch(1, 1)
+        sep = QLabel(":")
+        sep.setObjectName("muted")
+        for x in (sep, port_s, up, down, rm):
+            h.addWidget(x)
+        row = {"w": w, "badge": badge, "host": host_e, "port": port_s}
+        # colar "host:porta" ou uma URL inteira no campo do servidor separa a porta
+        host_e.editingFinished.connect(lambda r=row: self._split_pasted(r))
+        up.clicked.connect(lambda _=False, r=row: self._move(r, -1))
+        down.clicked.connect(lambda _=False, r=row: self._move(r, +1))
+        rm.clicked.connect(lambda _=False, r=row: self._remove(r))
+        row.update(up=up, down=down, rm=rm)
+        self.rows.append(row)
+        self.box.addWidget(w)
+        self._refresh()
+        if focus:
+            host_e.setFocus()
+
+    def _split_pasted(self, row):
+        host, port = core.parse_host_input(row["host"].text())
+        if host != row["host"].text():
+            row["host"].setText(host)
+        if port:
+            row["port"].setValue(port)
+
+    def _move(self, row, delta):
+        i = self.rows.index(row)
+        j = i + delta
+        if not 0 <= j < len(self.rows):
+            return
+        self.rows[i], self.rows[j] = self.rows[j], self.rows[i]
+        self.box.removeWidget(row["w"])
+        self.box.insertWidget(j, row["w"])
+        self._refresh()
+
+    def _remove(self, row):
+        if len(self.rows) == 1:
+            row["host"].clear()
+            row["port"].setValue(core.DEFAULT_PORT)
+            return
+        self.rows.remove(row)
+        self.box.removeWidget(row["w"])
+        row["w"].deleteLater()
+        self._refresh()
+
+    def _refresh(self):
+        n = len(self.rows)
+        for i, r in enumerate(self.rows):
+            r["badge"].setText("Principal" if i == 0 else f"Reserva {i}")
+            r["up"].setEnabled(i > 0)
+            r["down"].setEnabled(i < n - 1)
+        self.add_btn.setEnabled(n < self.MAX)
+
+    def values(self):
+        for r in self.rows:
+            self._split_pasted(r)
+        return [(r["host"].text(), r["port"].value()) for r in self.rows]
+
+
 class ProfileDialog(QDialog):
     def __init__(self, parent, name, profile, password, existing):
         super().__init__(parent)
         self.setWindowTitle("Editar conexão" if name else "Nova conexão")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(520)
         self.original = name
         self.existing = existing
-        form = QFormLayout()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 14)
+        lay.setSpacing(12)
+
+        card1 = QFrame()
+        card1.setObjectName("card")
+        f = QFormLayout(card1)
+        f.setContentsMargins(14, 14, 14, 14)
+        f.setHorizontalSpacing(12)
+        f.setVerticalSpacing(8)
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.name_e = QLineEdit(name or "")
+        self.name_e.setPlaceholderText("ex.: Prefeitura de Exemplo")
         self.user_e = QLineEdit(profile.get("user", ""))
+        self.user_e.setPlaceholderText("usuário da VPN")
         self.pw_e = QLineEdit(password or "")
         self.pw_e.setEchoMode(QLineEdit.EchoMode.Password)
         self.pw_e.setPlaceholderText("em branco: perguntar ao conectar")
-        self.gw_e = QPlainTextEdit("\n".join(profile.get("gateways", [])))
-        self.gw_e.setPlaceholderText("vpn1.cliente.com.br:4443\nvpn2.cliente.com.br:4443")
-        self.persist = QCheckBox("Conexão persistente (reconectar se cair)")
+        show = QAction(eye_icon(), "Mostrar senha", self.pw_e)
+        show.setCheckable(True)
+        show.toggled.connect(lambda on: self.pw_e.setEchoMode(
+            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        self.pw_e.addAction(show, QLineEdit.ActionPosition.TrailingPosition)
+        f.addRow("Nome", self.name_e)
+        f.addRow("Usuário", self.user_e)
+        f.addRow("Senha", self.pw_e)
+        lay.addWidget(card1)
+
+        card2 = QFrame()
+        card2.setObjectName("card")
+        v = QVBoxLayout(card2)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(8)
+        t = QLabel("Links (servidores)")
+        t.setObjectName("section")
+        v.addWidget(t)
+        hint = QLabel("O app tenta um link por vez, de cima para baixo, e usa o primeiro "
+                      "que responder. A senha só é enviada ao link que respondeu.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        self.links = LinksEditor(profile.get("gateways", []))
+        v.addWidget(self.links)
+        self.persist = QCheckBox("Reconectar se a conexão cair (persistente)")
         self.persist.setChecked(bool(profile.get("persistent")))
-        form.addRow("Nome do cliente", self.name_e)
-        form.addRow("Usuário", self.user_e)
-        form.addRow("Senha", self.pw_e)
-        form.addRow(QLabel("Gateways — um por linha (host:porta), na ordem em que "
-                           "devem ser tentados"))
-        form.addRow(self.gw_e)
-        form.addRow(self.persist)
+        v.addWidget(self.persist)
+        lay.addWidget(card2)
+
         self.err = QLabel()
-        self.err.setStyleSheet("color: #c01c28")
+        self.err.setObjectName("error")
         self.err.setWordWrap(True)
+        lay.addWidget(self.err)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar")
         buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primary")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.accepted.connect(self._validate)
         buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addWidget(self.err)
         lay.addWidget(buttons)
 
     def _validate(self):
         name = self.name_e.text().strip()
         user = self.user_e.text().strip()
-        gws = core.parse_gateway_list(self.gw_e.toPlainText())
-        bad = [g for g in gws if not core.valid_gw(g)]
         if not name:
             return self.err.setText("Informe o nome.")
         if name != self.original and name in self.existing:
             return self.err.setText("Já existe uma conexão com esse nome.")
-        if not gws:
-            return self.err.setText("Informe pelo menos um gateway.")
-        if bad:
-            return self.err.setText("Gateway inválido: " + ", ".join(bad))
+        gws, error = core.validate_gateway_rows(self.links.values())
+        if error:
+            return self.err.setText(error)
         if user and not core.USER_RE.match(user):
             return self.err.setText("Usuário inválido.")
         self.result_name = name
@@ -144,76 +278,96 @@ class TokenDialog(QDialog):
 
 
 # ------------------------------------------------------------- visual ------
-BRAND = "#d7192a"
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
+C = dict(theme.LIGHT)          # cores do tema em uso (o delegate e o icone leem daqui)
 
 STYLE = """
-QWidget { font-family: "Segoe UI"; font-size: 10pt;
-          color: #1f2328; }
-#root, QDialog { background: #f3f4f6; }
+QWidget { font-family: "Segoe UI"; font-size: 10pt; color: %(text)s; }
+#root, QDialog { background: %(bg)s; }
 #title { font-size: 15pt; font-weight: 600; }
 #section { font-size: 11pt; font-weight: 600; }
-#hint { color: #6b7280; padding: 24px; }
-#status { color: #4b5563; }
-#card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; }
+#hint { color: %(muted)s; padding: 24px; }
+#status, #muted { color: %(muted)s; }
+#error { color: %(error)s; }
+#card { background: %(card)s; border: 1px solid %(border)s; border-radius: 12px; }
 #pill { border-radius: 11px; padding: 3px 10px; font-weight: 600; font-size: 9pt; }
-#pill[state="off"]  { background: #eef0f3; color: #6b7280; }
-#pill[state="busy"] { background: #fff4d6; color: #92600a; }
-#pill[state="on"]   { background: #dcf5e3; color: #17733a; }
-QLineEdit, QPlainTextEdit { background: #ffffff; border: 1px solid #d1d5db; border-radius: 8px;
-                            padding: 6px 8px; selection-background-color: #f6c9cd;
-                            selection-color: #1f2328; }
-QLineEdit:focus, QPlainTextEdit:focus { border: 1px solid %(brand)s; }
-QLineEdit:disabled { background: #f3f4f6; color: #9ca3af; }
-#log { font-family: Consolas, "Cascadia Mono", monospace; font-size: 9pt; background: #fbfbfc; }
-#profiles { background: transparent; border: none; outline: none; }
-QPushButton { border-radius: 8px; padding: 6px 14px; border: 1px solid #d1d5db;
-              background: #ffffff; }
-QPushButton:hover { background: #f3f4f6; }
-QPushButton:disabled { color: #9ca3af; background: #f3f4f6; border-color: #e5e7eb; }
-#primary { background: %(brand)s; color: white; border: none; font-weight: 600;
-           font-size: 11pt; }
-#primary:hover { background: #b81322; }
-#primary[danger="true"] { background: #374151; }
-#primary[danger="true"]:hover { background: #1f2937; }
+#pill[state="off"]  { background: %(pill_off_bg)s; color: %(pill_off_fg)s; }
+#pill[state="busy"] { background: %(pill_busy_bg)s; color: %(pill_busy_fg)s; }
+#pill[state="on"]   { background: %(pill_on_bg)s; color: %(pill_on_fg)s; }
+QLineEdit, QPlainTextEdit, QSpinBox { background: %(input_bg)s; border: 1px solid %(input_border)s;
+        border-radius: 8px; padding: 6px 8px; selection-background-color: %(selection_text_bg)s;
+        selection-color: %(text)s; }
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus { border: 1px solid %(brand)s; }
+QLineEdit:disabled, QSpinBox:disabled { background: %(input_disabled)s; color: %(faint)s; }
+QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
+#log { font-family: Consolas, "Cascadia Mono", monospace; font-size: 9pt; background: %(log_bg)s; }
+#profiles, QScrollArea, #linksBox { background: transparent; border: none; outline: none; }
+QPushButton { border-radius: 8px; padding: 6px 14px; border: 1px solid %(input_border)s;
+              background: %(card)s; }
+QPushButton:hover { background: %(hover)s; }
+QPushButton:disabled { color: %(faint)s; background: %(input_disabled)s; border-color: %(border)s; }
+#primary { background: %(brand)s; color: white; border: none; font-weight: 600; font-size: 11pt; }
+#primary:hover { background: %(brand_hover)s; }
+#primary[danger="true"] { background: %(stop_bg)s; }
+#primary[danger="true"]:hover { background: %(stop_hover)s; }
 #small, #smallDanger { padding: 3px 10px; font-size: 9pt; }
-#smallDanger:hover { color: #b81322; border-color: #f2b8bd; background: #fdecee; }
+#smallDanger:hover { color: %(danger_fg)s; border-color: %(danger_border)s; background: %(danger_bg)s; }
+#icon { padding: 4px 8px; min-width: 14px; border-radius: 6px; border: 1px solid transparent;
+        background: transparent; color: %(muted)s; }
+#icon:hover { background: %(hover)s; border-color: %(border)s; color: %(text)s; }
+#icon:disabled { color: %(border)s; background: transparent; border-color: transparent; }
+#linkBadge { color: %(muted)s; font-size: 9pt; min-width: 54px; }
 #flat { border: none; background: transparent; }
-#menuBtn { border: none; font-size: 14pt; padding: 2px 8px; border-radius: 8px; }
-#menuBtn:hover { background: #e5e7eb; }
+#menuBtn { border: none; font-size: 14pt; padding: 2px 8px; border-radius: 8px; background: transparent; }
+#menuBtn:hover { background: %(hover)s; }
 #menuBtn::menu-indicator { image: none; width: 0; }
-#logBtn { border: none; color: #6b7280; padding: 2px 0; }
-#logBtn:hover { color: #1f2328; }
-#updateBar { background: #eaf2ff; border: 1px solid #c7dbff; border-radius: 10px; }
+#logBtn { border: none; color: %(muted)s; padding: 2px 0; background: transparent; }
+#logBtn:hover { color: %(text)s; }
+#updateBar { background: %(info_bg)s; border: 1px solid %(info_border)s; border-radius: 10px; }
 QCheckBox { spacing: 6px; }
 QCheckBox::indicator { width: 16px; height: 16px; }
-QMenu { background: #ffffff; border: 1px solid #e5e7eb; padding: 4px; }
+QMenu { background: %(card)s; border: 1px solid %(border)s; padding: 4px; }
 QMenu::item { padding: 6px 22px 6px 22px; border-radius: 6px; }
-QMenu::item:selected { background: #fdecee; color: #1f2328; }
-QMenu::separator { height: 1px; background: #e5e7eb; margin: 4px 8px; }
-QToolTip { background: #1f2328; color: white; border: none; padding: 4px 8px; }
-""" % {"brand": BRAND}
+QMenu::item:selected { background: %(selected_bg)s; color: %(text)s; }
+QMenu::item:disabled { color: %(faint)s; }
+QMenu::separator { height: 1px; background: %(border)s; margin: 4px 8px; }
+QToolTip { background: %(tooltip_bg)s; color: %(tooltip_fg)s; border: none; padding: 4px 8px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: %(input_border)s; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+"""
 
 
-def apply_theme(app):
-    """Visual proprio (claro), igual em qualquer tema do Windows."""
+def system_is_dark(app):
+    try:
+        return app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+    except AttributeError:          # Qt < 6.5
+        return False
+
+
+def apply_theme(app, mode="system"):
+    """mode: system, light ou dark. Devolve True se ficou escuro."""
+    dark = system_is_dark(app) if mode == "system" else mode == "dark"
+    C.clear()
+    C.update(theme.palette(dark))
     app.setStyle("Fusion")
     pal = QPalette()
-    for role, color in ((QPalette.ColorRole.Window, "#f3f4f6"),
-                        (QPalette.ColorRole.Base, "#ffffff"),
-                        (QPalette.ColorRole.AlternateBase, "#f9fafb"),
-                        (QPalette.ColorRole.Text, "#1f2328"),
-                        (QPalette.ColorRole.WindowText, "#1f2328"),
-                        (QPalette.ColorRole.ButtonText, "#1f2328"),
-                        (QPalette.ColorRole.Button, "#ffffff"),
-                        (QPalette.ColorRole.Highlight, BRAND),
-                        (QPalette.ColorRole.HighlightedText, "#ffffff"),
-                        (QPalette.ColorRole.ToolTipBase, "#1f2328"),
-                        (QPalette.ColorRole.ToolTipText, "#ffffff"),
-                        (QPalette.ColorRole.PlaceholderText, "#9ca3af")):
-        pal.setColor(role, QColor(color))
+    for role, key in ((QPalette.ColorRole.Window, "bg"),
+                      (QPalette.ColorRole.Base, "input_bg"),
+                      (QPalette.ColorRole.AlternateBase, "hover"),
+                      (QPalette.ColorRole.Text, "text"),
+                      (QPalette.ColorRole.WindowText, "text"),
+                      (QPalette.ColorRole.ButtonText, "text"),
+                      (QPalette.ColorRole.Button, "card"),
+                      (QPalette.ColorRole.Highlight, "brand"),
+                      (QPalette.ColorRole.ToolTipBase, "tooltip_bg"),
+                      (QPalette.ColorRole.ToolTipText, "tooltip_fg"),
+                      (QPalette.ColorRole.PlaceholderText, "faint")):
+        pal.setColor(role, QColor(C[key]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
     app.setPalette(pal)
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE % C)
+    return dark
 
 
 def eye_icon():
@@ -223,11 +377,11 @@ def eye_icon():
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     pen = p.pen()
-    pen.setColor(QColor("#6b7280"))
+    pen.setColor(QColor(C["muted"]))
     pen.setWidthF(2.4)
     p.setPen(pen)
     p.drawEllipse(4, 9, 24, 14)
-    p.setBrush(QColor("#6b7280"))
+    p.setBrush(QColor(C["muted"]))
     p.drawEllipse(12, 12, 8, 8)
     p.end()
     return QIcon(pm)
@@ -251,15 +405,15 @@ class ProfileDelegate(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
         if selected:
-            p.setPen(QColor("#f2b8bd"))
-            p.setBrush(QColor("#fdecee"))
+            p.setPen(QColor(C["selected_border"]))
+            p.setBrush(QColor(C["selected_bg"]))
             p.drawRoundedRect(r, 8, 8)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(BRAND))
+            p.setBrush(QColor(C["brand"]))
             p.drawRoundedRect(QRect(r.left(), r.top() + 10, 4, r.height() - 20), 2, 2)
         elif hover and enabled:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#f3f4f6"))
+            p.setBrush(QColor(C["hover"]))
             p.drawRoundedRect(r, 8, 8)
 
         name = index.data(Qt.ItemDataRole.UserRole) or ""
@@ -268,7 +422,7 @@ class ProfileDelegate(QStyledItemDelegate):
         enabled = enabled or bool(state)   # a conexao ativa nao fica apagada
         right = 14
         if state:
-            dot = QColor("#1f9d55" if state == "on" else "#d69e2e")
+            dot = QColor(C["dot_on"] if state == "on" else C["dot_busy"])
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(dot)
             p.drawEllipse(r.right() - 22, r.center().y() - 5, 10, 10)
@@ -281,7 +435,7 @@ class ProfileDelegate(QStyledItemDelegate):
         f1.setWeight(QFont.Weight.DemiBold)
         fm1 = QFontMetrics(f1)
         p.setFont(f1)
-        p.setPen(QColor("#1f2328" if enabled else "#9ca3af"))
+        p.setPen(QColor(C["text"] if enabled else C["faint"]))
         p.drawText(QRect(text_r.left(), text_r.top(), text_r.width(), fm1.height()),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    fm1.elidedText(name, Qt.TextElideMode.ElideRight, text_r.width()))
@@ -289,7 +443,7 @@ class ProfileDelegate(QStyledItemDelegate):
         f2.setPointSizeF(max(7.5, option.font.pointSizeF() - 1))
         fm2 = QFontMetrics(f2)
         p.setFont(f2)
-        p.setPen(QColor("#6b7280" if enabled else "#b0b5bd"))
+        p.setPen(QColor(C["muted"] if enabled else C["faint"]))
         p.drawText(QRect(text_r.left(), text_r.bottom() - fm2.height(), text_r.width(), fm2.height()),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    fm2.elidedText(sub, Qt.TextElideMode.ElideRight, text_r.width()))
@@ -320,7 +474,13 @@ class MainWindow(QMainWindow):
         self.resize(470, 720)
         self.setMinimumSize(400, 560)
         self.icons = {k: QIcon(paths.icon(f"verkomvpn-{k}.png")) for k in ("off", "busy", "on")}
+        apply_theme(app, self.cfg.get("theme", "system"))
         self._build_ui()
+        try:   # "Automatico": acompanha o Windows quando ele troca entre claro e escuro
+            app.styleHints().colorSchemeChanged.connect(
+                lambda *_: self.cfg.get("theme", "system") == "system" and self._apply_theme())
+        except AttributeError:
+            pass
         self._build_tray()
         self.reload_list(self.cfg.get("last"))
         if not start_hidden or not self.tray.isVisible():
@@ -367,6 +527,16 @@ class MainWindow(QMainWindow):
             act.setChecked(bool(self.cfg.get(key, True)))
             act.toggled.connect(lambda on, key=key: self._set_pref(key, on))
             menu.addAction(act)
+        theme_menu = menu.addMenu("Tema")
+        group = QActionGroup(theme_menu)
+        group.setExclusive(True)
+        current = self.cfg.get("theme", "system")
+        for key in core.THEMES:
+            act = QAction(core.THEME_LABELS[key], theme_menu, checkable=True)
+            act.setChecked(key == current)
+            act.triggered.connect(lambda _on=False, key=key: self.set_theme(key))
+            group.addAction(act)
+            theme_menu.addAction(act)
         menu.addSeparator()
         menu.addAction("Importar backup do FortiClient…", self.import_backup)
         menu.addAction("Verificar atualizações agora", lambda: self.check_updates(manual=True))
@@ -505,6 +675,15 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.log_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.log_view)
         self.setCentralWidget(central)
+        self._paint_state()
+
+    def set_theme(self, mode):
+        self.cfg["theme"] = mode
+        self.config.save()
+        self._apply_theme()
+
+    def _apply_theme(self, *_):
+        apply_theme(self.app, self.cfg.get("theme", "system"))
         self._paint_state()
 
     def _live_state(self, name):
@@ -1001,7 +1180,14 @@ def _selftest_note(text):
 
 
 def _screenshots(w):
-    """Capturas da janela para conferir o visual (artefato do CI)."""
+    """Capturas da janela e do editor, nos dois temas (artefato do CI)."""
+    # o editor de links funciona sem tela tambem: confere o basico
+    ed = LinksEditor(["a.exemplo.com:4443", "b.exemplo.com"])
+    ed.rows[1]["host"].setText("https://c.exemplo.com:10443/remote/login")
+    assert core.validate_gateway_rows(ed.values())[0] == ["a.exemplo.com:4443", "c.exemplo.com:10443"]
+    ed._move(ed.rows[1], -1)
+    assert ed.values()[0] == ("c.exemplo.com", 10443)
+
     out = os.environ.get("VERKOMVPN_SCREENSHOTS")
     if not out:
         return
@@ -1009,7 +1195,7 @@ def _screenshots(w):
     os.makedirs(out, exist_ok=True)
     for name, gws, persist in (("Prefeitura Exemplo", 3, True), ("Hospital Central", 1, False),
                                ("Escritório Matriz", 2, False), ("Cliente Demonstração", 1, True)):
-        w.profiles()[name] = {"gateways": [f"vpn{i}.exemplo.com:443" for i in range(gws)],
+        w.profiles()[name] = {"gateways": [f"vpn{i}.exemplo.com:{4443 + i}" for i in range(gws)],
                               "user": "usuario", "persistent": persist}
     w.cfg["last"] = "Prefeitura Exemplo"
     w.reload_list("Prefeitura Exemplo")
@@ -1017,15 +1203,26 @@ def _screenshots(w):
     w.set_status("Prefeitura Exemplo: 3 links")
     w.resize(470, 720)
     w.show()
-    QApplication.processEvents()
-    w.grab().save(os.path.join(out, "1-desconectado.png"))
-    w.sess = SimpleNamespace(name="Prefeitura Exemplo", connected=True, stop=lambda *a: None)
-    w.set_busy(True)
-    w.set_status("✅ Conectado — Prefeitura Exemplo (link 1)")
-    QApplication.processEvents()
-    w.grab().save(os.path.join(out, "2-conectado.png"))
-    w.sess = None
-    w.set_busy(False)
+    for mode, tag in (("light", "claro"), ("dark", "escuro")):
+        w.cfg["theme"] = mode
+        w._apply_theme()
+        QApplication.processEvents()
+        w.grab().save(os.path.join(out, f"{tag}-1-desconectado.png"))
+        w.sess = SimpleNamespace(name="Prefeitura Exemplo", connected=True, stop=lambda *a: None)
+        w.set_busy(True)
+        w.set_status("✅ Conectado — Prefeitura Exemplo (link 1)")
+        QApplication.processEvents()
+        w.grab().save(os.path.join(out, f"{tag}-2-conectado.png"))
+        w.sess = None
+        w.set_busy(False)
+        dlg = ProfileDialog(w, "Prefeitura Exemplo", w.profiles()["Prefeitura Exemplo"], "x",
+                            w.profiles())
+        dlg.show()
+        QApplication.processEvents()
+        dlg.grab().save(os.path.join(out, f"{tag}-3-editar.png"))
+        dlg.reject()
+    w.cfg["theme"] = "system"
+    w._apply_theme()
     w.hide()
 
 
