@@ -1,40 +1,36 @@
 # Empacotamento Windows
 
-O CI (`.github/workflows/ci.yml`, job `windows`) gera `dist/VerkomVPN-Setup-<versão>.exe`
-com `build.ps1`:
+O CI (`.github/workflows/ci.yml`, job `windows`) gera
+`dist/VerkomVPN-Setup-<versão>.exe`:
 
-1. **PyInstaller**: `VerkomVPN.exe` (app Qt) e `VerkomVPN-Service.exe` (serviço).
+1. **Rust (MSVC)**: `VerkomVPN.exe` (app) e `VerkomVPN-Service.exe` (serviço),
+   com ícone e informações de versão embutidos (`build.rs`; o SignPath confere
+   o `ProductName`).
 2. **OpenConnect** do instalador oficial gerado pelo CI do projeto
    ([packages.html](https://www.infradead.org/openconnect/packages.html)), aberto
-   com 7-Zip; se estiver indisponível, do MSYS2 (UCRT64/MINGW64,
-   `collect-openconnect.sh`). O hash do instalador usado fica no log. Junto vão o
-   `vpnc-script-win.js` e o **Wintun** oficial (DLL assinada, conferida pelo
-   SHA-256 publicado em wintun.net).
-3. **Autotestes**: o app monta a janela sem tela; o serviço testa o pipe e o ConPTY.
-4. **Teste de ponta a ponta** (`e2e_service.py`, opção `-E2E`): instala o serviço,
-   faz ping, confirma que opções maliciosas são recusadas e roda o OpenConnect
-   como SYSTEM no ConPTY.
-5. **Inno Setup** (`installer.iss`): instalador em português que registra o
-   serviço, cria os atalhos e, ao desinstalar, remove o serviço.
+   com 7-Zip; se estiver indisponível, da última Release do VerkomVPN ou do
+   MSYS2 (`collect-openconnect.sh`). O hash do instalador usado fica no log.
+   Junto vão o `vpnc-script-win.js` e o **Wintun** oficial (DLL assinada,
+   conferida pelo SHA-256 publicado em wintun.net).
+3. **Autoteste e ponta a ponta**: `--selftest` do serviço; `e2e_service.py`
+   instala o serviço e confirma que opções maliciosas são recusadas;
+   `e2e_app.py` conecta o app de verdade num FortiGate falso pelo serviço.
+4. **Inno Setup** (`installer.iss`): instalador em português que registra o
+   serviço, cria os atalhos (com o ID do app, exigido pelas notificações) e,
+   ao desinstalar, remove o serviço.
+5. **Atualização por cima**: o CI instala a Release anterior, cria conexão,
+   senha e "Iniciar com o sistema", instala a versão nova por cima e confere
+   que tudo continua valendo.
 
-Layout instalado (`C:\Program Files\VerkomVPN`):
+Layout instalado (`C:\Program Files\VerkomVPN`), o mesmo da 0.x:
 
 ```
-VerkomVPN.exe + _internal\      app
+VerkomVPN.exe                   app
 service\VerkomVPN-Service.exe   serviço (LocalSystem, início automático)
 openconnect\                    openconnect.exe, DLLs, vpnc-script-win.js, wintun.dll
 licenses\                       licenças de terceiros
 ```
 
-Gerar localmente (PowerShell 7, num Windows com Python 3.12, 7-Zip e Inno Setup 6):
-
-```powershell
-pip install pyside6 pywin32 pywinpty pyinstaller
-.\packaging\windows\build.ps1
-```
-
 ## Próximos passos
 
-- Assinatura de código (remove o aviso do SmartScreen).
-- Conferir a identidade do servidor do pipe no app.
-- Porte para Rust (app e serviço menores).
+- Assinatura de código (remove o aviso do SmartScreen), em análise no SignPath.

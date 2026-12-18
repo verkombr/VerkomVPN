@@ -9,3 +9,4 @@ dist/
 # nunca versionar configuracoes pessoais / backups do FortiClient
 config.json
 *.conf
+rust/target/

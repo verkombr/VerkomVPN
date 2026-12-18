@@ -3,6 +3,40 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.0.0] - 2026-12-18
+
+O VerkomVPN agora é escrito em **Rust**: um binário só, sem Python nem GTK no
+Linux e sem Qt no Windows. Atualiza por cima da 0.8.0 mantendo conexões,
+senhas, certificados e o "Iniciar com o sistema".
+
+### Adicionado
+- **Configurações** (menu ☰ → Configurações…): tema (com prévia), iniciar com
+  o sistema, esconder ao conectar, atualizações automáticas, usuário/senha/porta
+  padrão para conexões novas, certificados e logs de depuração.
+- **Notificações** do sistema: "VPN conectada", "VPN caiu", "insira o token" e
+  versão nova (no Windows, as notificações nativas).
+- **Importar do FortiClient instalado** (Windows): lê as conexões direto do
+  registro, sem backup e sem senha. Também importa o `.reg` exportado do
+  registro e o backup XML em UTF-16. Usuário e senha nunca são importados
+  (no FortiClient ficam cifrados).
+- **Cabeçalho próprio** com cantos arredondados: logo, nome, estado da conexão,
+  menu e botões da janela, igual no Linux e no Windows.
+- Linux **arm64** (além de amd64).
+- Animações no menu, nos diálogos e na troca de telas; botões com destaque ao
+  passar o mouse.
+
+### Alterado
+- **Só OpenConnect**: o openfortivpn saiu (do app e do helper). O motor de
+  conexões antigas é ignorado.
+- "Links (servidores)" virou **Endereços**; cada endereço tem uma linha
+  própria no editor.
+- Certificado alterado: por padrão o app aceita o novo e registra no log (dá
+  para exigir confirmação nas Configurações).
+- Linux: Ubuntu 22.04+ e Debian 12+ (antes 24.04+ e 13+, por causa do GTK).
+- O `.deb` agora é por arquitetura (`verkomvpn_X.Y.Z_amd64.deb`,
+  `_arm64.deb`); o `verkomvpn_latest_all.deb` continua na Release para a 0.x
+  se atualizar.
+
 ## [0.8.0] - 2026-12-15
 
 ### Adicionado

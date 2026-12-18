@@ -7,6 +7,6 @@ Exec=verkomvpn
 Icon=br.verkom.VerkomVPN
 Terminal=false
 Categories=Network;
-Keywords=vpn;fortigate;forticlient;openfortivpn;
+Keywords=vpn;fortigate;forticlient;openconnect;
 StartupNotify=true
 StartupWMClass=br.verkom.VerkomVPN

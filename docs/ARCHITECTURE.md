@@ -1,79 +1,83 @@
 # Arquitetura
 
+Desde a 1.0.0 o VerkomVPN é escrito em Rust. A versão Python (0.x) fica no
+histórico do Git; o port seguiu [`RUST-PORT.md`](RUST-PORT.md).
+
 ```
 VerkomVPN/
-├── src/verkomvpn/
-│   ├── __init__.py        versão, nome e ID do app
-│   ├── __main__.py        python -m verkomvpn → escolhe a interface da plataforma
-│   ├── core.py            lógica independente de plataforma (só biblioteca padrão)
-│   ├── session.py         sessão de conexão (failover, token, encerrar) sem interface
-│   ├── protocol.py        mensagens app ↔ serviço (Windows) e validação
-│   ├── servicecore.py     lógica do serviço privilegiado, sem Windows
-│   ├── windows/
-│   │   ├── app.py         janela Qt (PySide6), bandeja, token
-│   │   ├── client.py      backend da sessão: fala com o serviço pelo pipe
-│   │   ├── service.py     serviço do Windows + OpenConnect no ConPTY
-│   │   ├── pipe.py        named pipe com I/O sobreposto e ACL
-│   │   ├── secrets.py     Gerenciador de Credenciais
-│   │   └── autostart.py   iniciar com o Windows
-│   └── linux/
-│       ├── app.py         janela GTK4, sessão de conexão, token, autostart
-│       ├── tray.py        ícone na barra (StatusNotifierItem + dbusmenu via D-Bus)
-│       ├── secrets.py     senhas no chaveiro (libsecret)
-│       ├── backend.py     comando privilegiado (pkexec + helper, ou sudo em dev)
-│       └── paths.py       caminhos de ícones e do helper
+├── rust/                      workspace Cargo (Rust 1.97)
+│   ├── core/                  lógica sem interface e sem plataforma
+│   │   ├── session.rs         sessão: failover, senha uma vez só, token, encerrar
+│   │   ├── failover.rs        decisão depois que o cliente VPN termina (pura)
+│   │   ├── prompts.rs         reconhece pedidos de senha/token na saída do OpenConnect
+│   │   ├── cert.rs            certificado do endereço: SHA-256, pin-sha256, fixação
+│   │   ├── config.rs          config.json (600): conexões, certificados, preferências
+│   │   ├── gateway.rs         validação de endereços (host:porta)
+│   │   ├── forticlient.rs     importação: XML (UTF-8/UTF-16) e .reg do FortiClient
+│   │   ├── updates.rs         Releases do GitHub + conferência do SHA256SUMS
+│   │   ├── diagnostics.rs     texto de suporte sem dados sensíveis
+│   │   ├── protocol.rs        mensagens app ↔ serviço (Windows), validadas
+│   │   ├── servicecore.rs     núcleo do serviço privilegiado, sem Windows
+│   │   └── theme.rs           paleta da marca (claro/escuro)
+│   ├── app/                   o app (iced 0.14): janela, bandeja, notificações
+│   │   ├── main.rs            janela (cabeçalho próprio), telas, menu, diálogos
+│   │   ├── state.rs           estado da interface + ponte da sessão
+│   │   ├── loop_.rs           eventos de outras threads e timers na thread da UI
+│   │   ├── tray.rs            bandeja: ksni (Linux) e tray-icon (Windows)
+│   │   ├── notify.rs          notificações: D-Bus (Linux) e toast (Windows)
+│   │   ├── backend_linux.rs   pkexec + verkomvpn-helper num pty (ou sudo em dev)
+│   │   ├── winclient.rs       Windows: sessão pelo pipe do serviço
+│   │   ├── secrets.rs         senhas no chaveiro (Secret Service)
+│   │   ├── winsecrets.rs      senhas no Gerenciador de Credenciais (+ DPAPI)
+│   │   ├── fcreg.rs           Windows: conexões do FortiClient instalado (registro)
+│   │   ├── autostart.rs       iniciar com o sistema (.desktop / chave Run)
+│   │   ├── update.rs          baixar e instalar a versão nova
+│   │   ├── single_instance.rs segundo app aberto → o primeiro mostra a janela
+│   │   └── shots.rs           --screenshots (CI): fotos da janela nos dois temas
+│   └── service-windows/       VerkomVPN-Service.exe (LocalSystem)
+│       ├── pipe.rs            \\.\pipe\VerkomVPN com ACL (só usuários locais)
+│       ├── server.rs          um app por vez; valida e repassa ao núcleo
+│       ├── runner.rs          OpenConnect com stdin/stdout por pipes
+│       └── scm.rs, svc.rs     registro e corpo do serviço
 ├── packaging/
-│   ├── linux/             helper root, polkit, .desktop, lançador, metadados .deb
-│   ├── windows/           build.ps1, instalador (Inno Setup), teste e2e do serviço
+│   ├── linux/             helper root (Python, autocontido), polkit, .desktop, debian/
+│   ├── windows/           instalador (Inno Setup), testes e2e, SignPath
 │   └── macos/             planejamento
-├── assets/                logo e ícones (app + estados da barra)
-├── scripts/build-deb.sh   monta o .deb com dpkg-deb
-├── tests/                 testes do core e do helper
-└── .github/workflows/     CI: testes, .deb e Release
+├── assets/                logo e ícones (app + estados da bandeja)
+├── scripts/               build-deb.sh, repositório apt, install.sh
+├── tests/                 testes do helper e do repositório apt (Python)
+└── .github/workflows/     CI: testes, .deb (amd64/arm64), instalador, Release, apt
 ```
 
-## O que fica em `core.py`
+## Fluxo de uma conexão
 
-Tudo o que uma versão Windows ou macOS também vai precisar:
-
-- configuração (`Config`), com o caminho certo em cada sistema e permissão 600;
-- importação do backup XML do FortiClient;
-- validação e parsing de gateways (`host:porta`);
-- teste de link (`get_server_cert`), hash do certificado nos formatos do
-  openfortivpn (`cert_sha256`) e do OpenConnect (`cert_spki_pin`) e fixação
-  (`check_pin`);
-- motores (`ENGINES`, `Config.engine_for`);
-- reconhecimento dos pedidos de senha/token na saída do cliente VPN;
-- **decisão de failover** (`decide_after_exit`): função pura, coberta por testes.
-
-## Fluxo de uma conexão (Linux)
-
-1. `_probe` testa os links em sequência (TCP + TLS, 3 s cada) numa thread.
+1. A sessão testa os endereços em sequência (TCP + TLS, 3 s cada) numa thread.
 2. No primeiro que responde, confere o certificado fixado.
-3. `backend.build_command` monta `pkexec helper …`; o processo roda num pty.
-4. `_reader` lê a saída: responde a senha sozinho e abre a janela de token
-   quando o FortiGate pede.
-5. "Configured as …" (OpenConnect) ou "Tunnel is up and running"
-   (openfortivpn) → conectado.
-6. Quando o processo termina, `decide_after_exit` diz se tenta o próximo link,
-   reconecta, tenta de novo mais tarde ou encerra.
+3. O backend inicia o OpenConnect: no Linux, `pkexec verkomvpn-helper …` num
+   pty; no Windows, o serviço, pelo named pipe.
+4. A sessão lê a saída: responde a senha uma vez só (uma segunda pergunta é
+   senha recusada, para não bloquear a conta no FortiGate) e abre a janela de
+   token quando o FortiGate pede.
+5. "Configured as …" → conectado.
+6. Quando o processo termina, `failover::decide_after_exit` diz se tenta o próximo
+   endereço, reconecta, tenta de novo mais tarde ou encerra.
 
-Para encerrar, o app só escreve no pty, o que funciona mesmo com o cliente
-rodando como root:
+Para encerrar no Linux, o app só escreve no pty, o que funciona mesmo com o
+cliente rodando como root:
 
 - **conectado**: Ctrl+C → o cliente faz logout e restaura rotas/DNS; se não
-  sair em 6 s, segue para o passo abaixo;
+  sair a tempo, segue para o passo abaixo;
 - **autenticando / pedindo token**, ou depois do logout sem resposta:
   Ctrl+\ → o terminal gera SIGQUIT; o cliente ignora e o `verkomvpn-helper`,
   que supervisiona o cliente, manda SIGTERM e, após 3 s, SIGKILL;
-- um watchdog libera a tela em 15 s mesmo sem confirmação.
+- um watchdog libera a tela mesmo sem confirmação.
 
-`tests/test_stop_flow.py` cobre os três casos com um pty real.
+No Windows o app manda `stop` ao serviço, que faz o mesmo com o OpenConnect;
+se o app fechar ou cair, o serviço derruba o túnel sozinho.
 
 ## Portando para outra plataforma
 
-Crie `src/verkomvpn/<plataforma>/` com a interface e o backend, reaproveite
-`core.py` e adicione o empacotamento em `packaging/<plataforma>/`. O OpenConnect,
-motor padrão no Linux, também existe para Windows e macOS, então o
-reconhecimento de prompts e o formato de certificado já estão prontos.
-Veja os READMEs em `packaging/`.
+O `core` não depende de interface nem de sistema. Uma plataforma nova precisa
+de um backend (como o túnel é iniciado com privilégios), do armazenamento de
+senhas e do empacotamento em `packaging/<plataforma>/`. Veja os READMEs em
+`packaging/`.

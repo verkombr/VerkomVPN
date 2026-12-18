@@ -15,8 +15,10 @@ DIST="$APT/dists/stable"
 
 rm -rf "$APT"
 mkdir -p "$APT/pool/main/v/verkomvpn"
-cp "$DEBS"/verkomvpn_*_all.deb "$APT/pool/main/v/verkomvpn/"
-rm -f "$APT"/pool/main/v/verkomvpn/verkomvpn_latest_all.deb   # copia com nome fixo da Release
+# um .deb por arquitetura (amd64, arm64); as copias "latest" da Release
+# (nome fixo para download direto) nao entram no repositorio
+cp "$DEBS"/verkomvpn_*.deb "$APT/pool/main/v/verkomvpn/"
+rm -f "$APT"/pool/main/v/verkomvpn/verkomvpn_latest_*.deb
 
 python3 "$ROOT/scripts/apt_index.py" "$APT"
 

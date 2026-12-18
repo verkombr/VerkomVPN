@@ -8,13 +8,20 @@
 set -euo pipefail
 
 REPO="${VERKOMVPN_REPO:-verkombr/VerkomVPN}"
-ASSET="verkomvpn_latest_all.deb"
-URL="https://github.com/$REPO/releases/latest/download/$ASSET"
 
 if ! command -v apt >/dev/null; then
     echo "Este instalador e para Ubuntu/Debian (apt)." >&2
     exit 1
 fi
+
+# um .deb por arquitetura (a partir da 1.0.0)
+ARCH="$(dpkg --print-architecture)"
+case "$ARCH" in
+    amd64|arm64) ;;
+    *) echo "Arquitetura $ARCH nao suportada (so amd64 e arm64)." >&2; exit 1 ;;
+esac
+ASSET="verkomvpn_latest_${ARCH}.deb"
+URL="https://github.com/$REPO/releases/latest/download/$ASSET"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

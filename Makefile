@@ -1,12 +1,14 @@
-VERSION := $(shell python3 -c 'import sys; sys.path.insert(0, "src"); import verkomvpn; print(verkomvpn.__version__)')
-DEB := dist/verkomvpn_$(VERSION)_all.deb
+VERSION := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+ARCH := $(shell dpkg --print-architecture 2>/dev/null)
+DEB := dist/verkomvpn_$(VERSION)_$(ARCH).deb
 
 .PHONY: run test deb install uninstall clean
 
 run:
-	PYTHONPATH=src python3 -m verkomvpn
+	cd rust && cargo run -p verkomvpn-app
 
 test:
+	cd rust && cargo test --workspace
 	python3 -m unittest discover -s tests -v
 
 deb:
@@ -19,5 +21,4 @@ uninstall:
 	sudo apt remove verkomvpn
 
 clean:
-	rm -rf build dist
-	find . -name __pycache__ -type d -prune -exec rm -rf {} +
+	rm -rf build dist rust/target

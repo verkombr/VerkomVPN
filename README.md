@@ -4,41 +4,47 @@
 
 Cliente gráfico e leve para **SSL-VPN FortiGate**, compatível com as conexões do
 FortiClient VPN. Feito para quem administra vários clientes, cada um com mais de
-um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
+um endereço, e precisa de **2FA (token)** funcionando sem abrir terminal.
 
-> Por baixo usa o [OpenConnect](https://www.infradead.org/openconnect/) (padrão)
-> ou o [openfortivpn](https://github.com/adrienverge/openfortivpn), à escolha por
-> conexão. O VerkomVPN cuida da interface, do failover, das senhas e da segurança.
+> Por baixo usa o [OpenConnect](https://www.infradead.org/openconnect/). O
+> VerkomVPN cuida da interface, do failover, das senhas e da segurança.
+> A partir da 1.0.0 o app é escrito em Rust (um binário só, sem Python nem GTK
+> no Linux e sem Qt no Windows).
 
 ## Recursos
 
-- **Failover sequencial**: testa os links de uma conexão um por vez, na ordem
-  definida, e conecta no primeiro que responder. Só um token 2FA é gerado.
+- **Failover sequencial**: testa os endereços de uma conexão um por vez, na
+  ordem definida, e conecta no primeiro que responder. Só um token 2FA é gerado.
 - **Token 2FA em janela**, apenas quando o FortiGate pede. Conexões sem 2FA
   conectam direto.
-- **Conexão persistente**: se o túnel cair, refaz o failover desde o link 1.
-- **Conexões editáveis** (nome, usuário, senha, links) e **importação do backup**
-  do FortiClient (`.conf`).
-- **Senhas no chaveiro do sistema** (GNOME Keyring / KWallet), nunca em arquivo
-  e nunca na linha de comando.
-- **Certificado fixado por gateway**, com aviso se mudar.
-- **Ícone na barra superior** (logo = desconectado, selo laranja = conectando,
-  ✅ = conectado). Fechar a janela mantém o app na barra.
-- **Iniciar com o sistema**, já minimizado na barra superior; ao conectar, a
-  janela vai sozinha para a bandeja.
+- **Conexão persistente**: se o túnel cair, refaz o failover desde o primeiro
+  endereço.
+- **Conexões editáveis** (nome, usuário, senha, endereços) e **importação** das
+  conexões do FortiClient: do FortiClient instalado no Windows, de um `.reg`
+  exportado do registro ou do backup XML sem senha (o backup com senha é
+  cifrado pela Fortinet e não dá para ler).
+- **Configurações**: tema (sistema, claro, escuro), usuário/senha/porta padrão
+  para conexões novas, iniciar com o sistema, esconder ao conectar,
+  atualizações automáticas e logs de depuração.
+- **Senhas no chaveiro do sistema** (GNOME Keyring / KWallet; Gerenciador de
+  Credenciais no Windows), nunca em arquivo e nunca na linha de comando.
+- **Certificado fixado por endereço**; se mudar (renovação do FortiGate), o app
+  aceita e registra no log, ou pergunta antes, se você preferir.
+- **Ícone na bandeja** (logo = desconectado, selo laranja = conectando,
+  ✅ = conectado) e **notificações** ("VPN conectada", "VPN caiu", "insira o
+  token"). Fechar a janela mantém o app na bandeja.
 - **Atualização pelo próprio app**: avisa quando sai versão nova e instala com
   um clique (download conferido pelo `SHA256SUMS` da Release).
-- **Dois motores**: OpenConnect (padrão, com túnel DTLS/UDP) ou openfortivpn,
-  por conexão. O motor padrão fica no menu ☰.
-- Sem regra de `sudo`: o túnel é iniciado por um helper restrito via polkit.
+- Sem regra de `sudo`: no Linux o túnel é iniciado por um helper restrito via
+  polkit; no Windows, por um serviço que só aceita o app.
 
 ## Plataformas
 
 | Plataforma | Situação |
 |---|---|
-| Linux (Ubuntu/Debian, `.deb`) | ✅ suportado |
+| Linux (Ubuntu/Debian, `.deb` amd64 e arm64) | ✅ suportado |
+| Windows 10/11 (instalador `.exe`) | ✅ suportado |
 | Linux (Fedora, Arch, Flatpak) | planejado, veja [`packaging/linux`](packaging/linux) |
-| Windows 10/11 (instalador `.exe`) | ✅ suportado (novo, em testes) |
 | macOS | planejado, veja [`packaging/macos`](packaging/macos) |
 
 ## Instalação
@@ -46,9 +52,9 @@ um link, e precisa de **2FA (token)** funcionando sem abrir terminal.
 <p align="center">
   <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/VerkomVPN-Setup-latest.exe"><b>⬇️ Windows (.exe)</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/verkomvpn_latest_all.deb"><b>⬇️ Ubuntu/Debian (.deb)</b></a>
+  <a href="https://github.com/verkombr/VerkomVPN/releases/latest/download/verkomvpn_latest_amd64.deb"><b>⬇️ Ubuntu/Debian (.deb, amd64)</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/verkombr/VerkomVPN/releases">Todas as versões</a>
+  <a href="https://github.com/verkombr/VerkomVPN/releases">Todas as versões (arm64 também)</a>
 </p>
 
 ### Windows 10/11
@@ -62,11 +68,12 @@ informações → Executar assim mesmo**. Isso acontece com instaladores ainda s
 assinatura digital; a assinatura está a caminho
 ([política de assinatura](CODE_SIGNING_POLICY.md)).
 
-Requer Windows 10 versão 1809 ou mais nova (64 bits).
+Requer Windows 10 versão 1809 ou mais nova (64 bits). Instalar por cima de uma
+versão anterior mantém as conexões, as senhas e os certificados.
 
 ### Ubuntu / Debian
 
-Ubuntu 24.04 ou mais novo, ou Debian 13 ou mais novo (precisa do GTK 4.10+).
+Ubuntu 22.04 ou mais novo, ou Debian 12 ou mais novo (amd64 ou arm64).
 
 ### Opção 1: um comando (baixa, instala e configura)
 
@@ -78,10 +85,11 @@ O mesmo comando também **atualiza** para a versão mais nova.
 
 ### Opção 2: baixar o arquivo
 
-Baixe o `.deb` pelo link acima (ou em **Releases**) e instale pelo terminal:
+Baixe o `.deb` da sua arquitetura pelo link acima (ou em **Releases**) e
+instale pelo terminal:
 
 ```bash
-sudo apt install ./verkomvpn_latest_all.deb
+sudo apt install ./verkomvpn_latest_amd64.deb   # ou _arm64.deb
 ```
 
 Instalando pelo terminal, o instalador cria o grupo `verkomvpn` e coloca seu
@@ -108,56 +116,63 @@ Para não usar o repositório, apague `/etc/apt/sources.list.d/verkomvpn.sources
 (as atualizações seguintes respeitam a remoção).
 
 Os pacotes não trazem nenhuma conexão nem configuração: cada usuário cadastra as
-suas ou importa o backup do FortiClient.
+suas ou importa as do FortiClient.
 
-No GNOME, o ícone da barra superior usa a extensão **AppIndicator**, que já vem
-ativa no Ubuntu. Em outras distribuições, instale
-`gnome-shell-extension-appindicator`. KDE, XFCE e Cinnamon suportam nativamente.
+No GNOME, o ícone da bandeja usa a extensão **AppIndicator**, que já vem ativa
+no Ubuntu. Em outras distribuições, instale `gnome-shell-extension-appindicator`.
+KDE, XFCE e Cinnamon suportam nativamente.
 
 ## Uso
 
-1. Clique em **+** para criar uma conexão, ou no ícone de pasta para importar o
-   backup do FortiClient.
-2. Selecione a conexão e clique em **Conectar** (ou dê clique duplo).
+1. Clique em **+ Nova** para criar uma conexão, ou importe as do FortiClient
+   pelo menu ☰.
+2. Selecione a conexão e clique em **Conectar**.
 3. Se o FortiGate pedir, digite o token na janela que abrir.
 
-Em cada conexão, os links ficam um por linha (`host:porta`), na ordem em que
-devem ser tentados.
+Em cada conexão, os endereços ficam em ordem: o principal e os de reserva,
+tentados de cima para baixo.
 
 ### Como o failover decide
 
 | Situação | O que acontece |
 |---|---|
-| Link não responde (3 s) | tenta o próximo |
-| Link responde mas falha **antes** da autenticação | tenta o próximo |
-| Senha recusada | para (estaria errada em todos os links) |
-| Falha **depois** do pedido de token | para (trocar de link geraria outro token) |
-| Túnel cai com "persistente" ligado | refaz o failover desde o link 1 |
+| Endereço não responde (3 s) | tenta o próximo |
+| Endereço responde mas falha **antes** da autenticação | tenta o próximo |
+| Senha recusada | para (estaria errada em todos os endereços) |
+| Falha **depois** do pedido de token | para (trocar de endereço geraria outro token) |
+| Túnel cai com "persistente" ligado | refaz o failover desde o primeiro |
 
 ## Desenvolvimento
 
+O código fica em [`rust/`](rust) (workspace: `core`, `app` e
+`service-windows`). Precisa do Rust 1.97 (`rustup`).
+
 ```bash
-sudo apt install openconnect openfortivpn python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 gir1.2-gdkpixbuf-2.0
-make test     # testes (só biblioteca padrão)
+sudo apt install openconnect
+make test     # testes Rust + testes do helper e do repositório apt
 make run      # roda do código-fonte
-make deb      # gera dist/verkomvpn_<versão>_all.deb
+make deb      # gera dist/verkomvpn_<versão>_<arq>.deb
 make install  # gera e instala o .deb
 ```
 
-Rodando do código-fonte sem o pacote instalado, o app usa `sudo -n` no binário
-do motor e precisa de uma regra NOPASSWD. Com o pacote instalado, usa o helper.
+Rodando do código-fonte sem o pacote instalado, o app usa `sudo -n` no
+OpenConnect e precisa de uma regra NOPASSWD. Com o pacote instalado, usa o
+helper.
 
 Estrutura do repositório: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Modelo de segurança: [`SECURITY.md`](SECURITY.md).
 
 ### Publicar uma versão
 
-1. Atualize `__version__` em `src/verkomvpn/__init__.py` e o `CHANGELOG.md`
-   (seção `## [X.Y.Z] - data`).
+1. Atualize `version` em `rust/Cargo.toml` (`[workspace.package]`) e o
+   `CHANGELOG.md` (seção `## [X.Y.Z] - data`).
 2. `git tag vX.Y.Z && git push --tags`
-3. O GitHub Actions roda os testes, gera o `.deb` e cria a Release com as notas
-   do CHANGELOG, o `verkomvpn_X.Y.Z_all.deb` e o `verkomvpn_latest_all.deb`
-   (usado pelo link de download e pelo `scripts/install.sh`).
+3. O GitHub Actions roda os testes, gera os `.deb` (amd64 e arm64) e o
+   instalador do Windows, testa a atualização por cima da versão anterior e
+   cria a Release com as notas do CHANGELOG. Os arquivos `*_latest_*` (nome
+   fixo) servem aos links de download, ao `scripts/install.sh` e às
+   atualizações pelo app; o `verkomvpn_latest_all.deb` (cópia do amd64) existe
+   para quem ainda está na 0.x.
 
 ## Privacidade e assinatura
 

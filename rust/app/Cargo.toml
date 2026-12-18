@@ -1,0 +1,53 @@
+[package]
+name = "verkomvpn-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Interface do VerkomVPN (janela + bandeja) no Linux"
+
+[features]
+# Versao de teste lado a lado com a versao Python: outro nome, outra pasta de
+# config (copiada da Python na primeira vez), outra instancia unica e sem
+# atualizacao automatica. Usa o helper e os icones do pacote `verkomvpn`.
+teste = ["verkomvpn-core/teste", "verkomvpn-service/teste"]
+
+[dependencies]
+verkomvpn-core = { path = "../core" }
+serde_json.workspace = true
+iced.workspace = true
+rfd.workspace = true
+ureq.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+rustls-native-certs.workspace = true
+# so' no Linux: o nix nao existe no Windows (pty, sudo/su, uid) e o
+# chaveiro usa D-Bus (`secret-service`) — no Windows a fachada `pw`
+# delega ao `winsecrets` (CredMan/DPAPI)
+[target.'cfg(not(windows))'.dependencies]
+# bandeja do Linux (StatusNotifierItem por D-Bus)
+ksni.workspace = true
+zbus.workspace = true
+nix.workspace = true
+secret-service.workspace = true
+
+# so' no Windows (ShellExecuteW da atualizacao; -D warnings acusaria
+# dependencia inutil em qualquer outro target)
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+# backend de pipe do app (port de windows/client.py): reusa o pipe client
+# e a checagem de dono SYSTEM da crate do servico
+verkomvpn-service = { path = "../service-windows" }
+windows.workspace = true
+# bandeja do Windows (icone de notificacao + menu)
+tray-icon.workspace = true
+raw-window-handle.workspace = true
+# senhas: base64 do arquivo DPAPI (port de windows/secrets.py)
+base64.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+tempfile.workspace = true
+
+# build.rs: icone e versao no .exe (so' quando o build roda no Windows)
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

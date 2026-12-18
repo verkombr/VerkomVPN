@@ -7,12 +7,10 @@ a interface, que roda como usuário comum, da única parte privilegiada:
 
 ```
 VerkomVPN (usuário)
-   └─ pkexec /usr/lib/verkomvpn/verkomvpn-helper MOTOR HOST PORTA USUÁRIO CERT
+   └─ pkexec /usr/lib/verkomvpn/verkomvpn-helper openconnect HOST PORTA USUÁRIO PIN
         │  (supervisor: encerra o cliente quando o app pede)
-        ├─ openconnect --protocol=fortinet HOST:PORTA --user USUÁRIO
-        │        --servercert pin-sha256:… --reconnect-timeout 30
-        └─ openfortivpn HOST:PORTA -c /dev/null -u USUÁRIO
-                 --trusted-cert SHA256 --pppd-accept-remote
+        └─ openconnect --protocol=fortinet HOST:PORTA --user USUÁRIO
+                 --servercert pin-sha256:… --reconnect-timeout 30
 ```
 
 O cliente VPN é executado com ambiente limpo (só `PATH` e `LANG`).
@@ -22,21 +20,24 @@ o terminal gera SIGQUIT, que o cliente ignora e o helper usa como ordem de
 parada (SIGTERM e, após 3 s, SIGKILL). Desconectar uma VPN ativa usa Ctrl+C
 primeiro, para o logout limpo restaurar rotas e DNS.
 
-- **O helper aceita apenas 5 argumentos validados** (motor, host, porta,
-  usuário e certificado no formato do motor) e sempre monta o mesmo comando.
-  Nenhuma opção do cliente VPN vem do usuário. Uma regra de `sudo` para o
-  `openconnect` ou o `openfortivpn` aceitaria `--script`, `--pppd-plugin`,
-  `-c arquivo` etc., o que equivale a liberar root.
+- **O helper aceita apenas 5 argumentos validados** (o motor, que só pode ser
+  `openconnect`, host, porta, usuário e o `pin-sha256` do certificado) e sempre
+  monta o mesmo comando. Nenhuma opção do cliente VPN vem do usuário. Uma regra
+  de `sudo` para o `openconnect` aceitaria `--script`, `-c arquivo` etc., o que
+  equivale a liberar root. Desde a 1.0.0 o helper recusa o `openfortivpn`.
 - **Polkit**: membros do grupo `verkomvpn` na sessão local ativa usam o helper
   sem senha. Os demais precisam da senha de administrador.
 - **Senha e token** passam pela entrada padrão (pty), nunca pela linha de
   comando, que qualquer processo pode ler em `ps`.
 - **Senhas** ficam no chaveiro do sistema (libsecret). Se não houver chaveiro,
   nada é salvo.
-- **Certificados**: o certificado de cada gateway é fixado no primeiro uso
-  (SHA-256 do certificado; o `pin-sha256` do OpenConnect sai do mesmo certificado). Se
-  mudar, o app avisa antes de conectar. Confira o hash do primeiro uso (aparece
-  no log) com o certificado do FortiGate.
+- **Certificados**: o certificado de cada endereço é fixado no primeiro uso
+  (SHA-256 do certificado; o `pin-sha256` do OpenConnect sai do mesmo
+  certificado). Se mudar, o padrão é aceitar o novo e registrar no log (o
+  FortiGate renova o certificado periodicamente); em **Configurações →
+  Certificados** dá para exigir confirmação antes de conectar, o que também
+  protege contra interceptação. Confira o hash do primeiro uso (aparece no log)
+  com o certificado do FortiGate.
 - `~/.config/verkomvpn/config.json` tem permissão `600` e contém conexões e
   certificados, mas nenhuma senha.
 
@@ -49,7 +50,7 @@ VerkomVPN.exe (usuário)
    └─ named pipe \\.\pipe\VerkomVPN  (só usuários logados na máquina; sem rede)
         └─ serviço VerkomVPN (LocalSystem)
              └─ openconnect.exe --protocol=fortinet HOST:PORTA --user USUÁRIO
-                    --servercert pin-sha256:… --reconnect-timeout 30   (num ConPTY)
+                    --servercert pin-sha256:… --reconnect-timeout 30   (stdin/stdout por pipes)
 ```
 
 - O serviço aceita só `connect` (host, porta, usuário e pin validados), `input`

@@ -1,0 +1,39 @@
+[package]
+name = "verkomvpn-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Servico do Windows (LocalSystem) do VerkomVPN: OpenConnect via named pipe"
+
+# Mesmo nome de executavel do PyInstaller (installer.iss referencia
+# {app}\service\VerkomVPN-Service.exe com --install/--stop/--uninstall/--selftest)
+[[bin]]
+name = "VerkomVPN-Service"
+path = "src/main.rs"
+
+[features]
+# Versao de teste lado a lado com a versao Python: servico, pipe e pasta de
+# log proprios (`VerkomVPNRustTeste`, `\\.\pipe\VerkomVPN-Rust-Teste`).
+teste = []
+
+[dependencies]
+# data/hora local das linhas de log (Python time.strftime)
+chrono.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# nucleo do servico (trait Runner do PipeRunner)
+verkomvpn-core.workspace = true
+# mensagens JSON-lines do protocolo (encode/LineReader devolvem `Value`)
+serde_json.workspace = true
+# API Win32 do named pipe, pipes do OpenConnect e SCM
+# (Python win32pipe/win32file/win32security)
+windows.workspace = true
+# host do servico (Python servicemanager/start_service_ctrl_dispatcher)
+windows-service.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# build.rs: icone e versao no .exe (so' quando o build roda no Windows)
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

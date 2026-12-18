@@ -15,9 +15,8 @@ Só os binários gerados a partir do código deste repositório, pelo GitHub Act
 - `VerkomVPN-Service.exe` (serviço)
 - `VerkomVPN-Setup-<versão>.exe` (instalador)
 
-Componentes de terceiros incluídos no instalador (OpenConnect, Wintun, Python,
-Qt) vão como os projetos originais publicam e não são assinados por este
-projeto.
+Componentes de terceiros incluídos no instalador (OpenConnect e Wintun) vão
+como os projetos originais publicam e não são assinados por este projeto.
 
 Toda versão assinada precisa de aprovação manual de um aprovador.
 

@@ -1,15 +1,15 @@
 Package: verkomvpn
 Version: @VERSION@
-Architecture: all
+Architecture: @ARCH@
 Maintainer: @MAINTAINER@
 Installed-Size: @SIZE@
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-secret-1, gir1.2-gdkpixbuf-2.0, openconnect, pkexec | policykit-1, polkitd | policykit-1
-Recommends: gnome-shell-extension-appindicator, gnome-keyring, openfortivpn
+Depends: libc6, python3 (>= 3.10), openconnect, pkexec | policykit-1, polkitd | policykit-1, libx11-6, libxkbcommon0, libwayland-client0, libvulkan1
+Recommends: libegl1, libwayland-egl1, libxkbcommon-x11-0, gnome-shell-extension-appindicator, gnome-keyring
 Section: net
 Priority: optional
 Homepage: @HOMEPAGE@
 Description: Cliente SSL-VPN FortiGate com failover e 2FA
- Interface grafica leve (GTK4) para OpenConnect e openfortivpn: lista de conexoes,
- failover sequencial entre varios links (um token por vez), pedido de token
- 2FA em janela, conexao persistente, senhas no chaveiro do sistema e icone
- na barra superior. Importa o backup de conexoes do FortiClient.
+ Interface grafica (Rust/iced) para o OpenConnect: lista de conexoes,
+ failover sequencial entre varios enderecos (um token por vez), pedido de
+ token 2FA em janela, conexao persistente, senhas no chaveiro do sistema,
+ icone na barra superior e notificacoes. Importa as conexoes do FortiClient.

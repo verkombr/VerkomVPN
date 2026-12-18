@@ -1,6 +1,11 @@
 ; Instalador do VerkomVPN para Windows (Inno Setup 6).
-; Gerado por packaging\windows\build.ps1:
+; Gerado pelo CI (.github/workflows/ci.yml, job "windows"):
 ;   ISCC /DAppVersion=x.y.z /DStageDir=... /DOutputDir=... installer.iss
+;
+; A partir da 1.0.0 o app e o servico sao em Rust. O AppId, a pasta, os
+; nomes (VerkomVPN.exe, service\VerkomVPN-Service.exe) e o servico
+; "VerkomVPN" sao os mesmos da versao Python: instalar por cima atualiza,
+; e o "Iniciar com o sistema" gravado pela versao antiga continua valendo.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -26,6 +31,7 @@ DisableDirPage=auto
 OutputDir={#OutputDir}
 OutputBaseFilename=VerkomVPN-Setup-{#AppVersion}
 SetupIconFile=..\..\assets\icons\verkomvpn.ico
+; o icone esta' embutido no .exe (rust/app/build.rs)
 UninstallDisplayIcon={app}\VerkomVPN.exe
 UninstallDisplayName=VerkomVPN
 Compression=lzma2/max
@@ -34,7 +40,7 @@ WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 10 1809+ (ConPTY)
+; Windows 10 1809+
 MinVersion=10.0.17763
 CloseApplications=no
 ; aviso de privacidade (consulta de atualizacoes ao GitHub)
@@ -54,11 +60,19 @@ Root: HKLM; Subkey: "SOFTWARE\VerkomVPN"; ValueType: dword; ValueName: "CheckUpd
 Root: HKLM; Subkey: "SOFTWARE\VerkomVPN"; ValueType: dword; ValueName: "CheckUpdates"; \
     ValueData: 0; Tasks: not autoupdate; Flags: uninsdeletevalue
 
+[InstallDelete]
+; restos da versao Python (PyInstaller): o app Rust e' um .exe so'
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\service\_internal"
+
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VerkomVPN"; Filename: "{app}\VerkomVPN.exe"
+; AppUserModelID: as notificacoes do Windows (toast) so' aparecem para o
+; app cujo atalho no menu Iniciar tem o mesmo ID que ele declara
+; (rust/app/src/notify.rs: autostart::APP_ID)
+Name: "{group}\VerkomVPN"; Filename: "{app}\VerkomVPN.exe"; AppUserModelID: "br.verkom.VerkomVPN"
 Name: "{autodesktop}\VerkomVPN"; Filename: "{app}\VerkomVPN.exe"; Tasks: desktopicon
 
 [Run]

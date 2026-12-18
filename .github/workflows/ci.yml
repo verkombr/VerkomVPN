@@ -5,10 +5,13 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Rodar a mao (Actions > CI > Run workflow): tambem gera as capturas de
+  # tela (screenshots-linux/-windows), que no push nao rodam.
+  workflow_dispatch:
 
-# O repositorio usa o formato SHA-256 do Git. Em vez do actions/checkout,
-# o codigo e baixado com git direto, detectando o formato pelo tamanho do
-# ID do commit (40 = SHA-1, 64 = SHA-256).
+# O formato de objetos do Git pode ser SHA-1 (40) ou SHA-256 (64). Em vez do
+# actions/checkout, o codigo e baixado com git direto, detectando o formato
+# pelo tamanho do ID do commit.
 env:
   CHECKOUT: |
     fmt=sha1; [ ${#GITHUB_SHA} -eq 64 ] && fmt=sha256
@@ -20,8 +23,11 @@ env:
     git checkout -q FETCH_HEAD
     git log -1 --format='Commit %H - %s'
 
+# Rust fixo (1.97.0): a mesma versao usada no desenvolvimento, para o
+# clippy do CI nao ganhar regras novas de surpresa a cada stable nova.
+# Atualizar de proposito: trocar aqui e rodar o clippy.
 jobs:
-  test:
+  linux:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,65 +36,57 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: eval "$CHECKOUT"
+      - name: Rust
+        uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          components: clippy, rustfmt
+      - name: Formatacao
+        working-directory: rust
+        run: cargo fmt --all --check
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Testes
+        working-directory: rust
+        run: cargo test --workspace
+      - name: Testes do helper e do repositorio apt (Python)
         run: python3 -m unittest discover -s tests -v
-      - name: Sintaxe
-        run: python3 -m py_compile $(git ls-files '*.py') packaging/linux/verkomvpn packaging/linux/verkomvpn-helper
+      - name: Sintaxe dos scripts
+        run: |
+          bash -n scripts/build-deb.sh scripts/build-apt-repo.sh scripts/install.sh
+          python3 -m py_compile packaging/linux/verkomvpn-helper scripts/apt_index.py
 
-  # Abre a janela do Linux numa tela virtual e salva capturas nos dois temas
-  linux-ui:
-    needs: test
-    runs-on: ubuntu-latest
+  windows-lint:
+    runs-on: windows-latest
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Baixar o codigo
+        shell: bash
         env:
           TOKEN: ${{ github.token }}
         run: eval "$CHECKOUT"
-      - name: GTK 4
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends python3-gi gir1.2-gtk-4.0 \
-            xvfb xauth fonts-dejavu-core fonts-cantarell adwaita-icon-theme >/dev/null
-      - name: Capturas da janela
-        run: |
-          export HOME="$(mktemp -d)" GSK_RENDERER=cairo PYTHONPATH="$PWD/src"
-          timeout 120 xvfb-run -a -s "-screen 0 1280x1024x24" \
-            /usr/bin/python3 -m verkomvpn.linux.app --screenshots "$GITHUB_WORKSPACE/shots"
-          ls -l "$GITHUB_WORKSPACE/shots"
-      - uses: actions/upload-artifact@v6
+      - name: Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@1.97.0
         with:
-          name: screenshots-linux
-          path: shots/*.png
-
-  deb:
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Baixar o codigo
-        env:
-          TOKEN: ${{ github.token }}
-        run: eval "$CHECKOUT"
-      - name: Versao da tag confere com o codigo
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          code="$(python3 -c 'import sys; sys.path.insert(0, "src"); import verkomvpn; print(verkomvpn.__version__)')"
-          test "v$code" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != versao $code"; exit 1; }
-      - name: Gerar .deb
-        run: |
-          bash scripts/build-deb.sh
-          # copia com nome fixo: .../releases/latest/download/verkomvpn_latest_all.deb
-          cp dist/verkomvpn_*_all.deb dist/verkomvpn_latest_all.deb
-      - uses: actions/upload-artifact@v6
-        with:
-          name: verkomvpn-deb
-          path: dist/*.deb
+          target: x86_64-pc-windows-msvc
+          components: clippy
+      - name: Clippy (Windows)
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Clippy (Windows, versao de teste)
+        if: always()
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --features verkomvpn-app/teste,verkomvpn-service/teste -- -D warnings
+      - name: Testes (Windows)
+        if: always()
+        working-directory: rust
+        run: cargo test --workspace --target x86_64-pc-windows-msvc
 
   windows:
-    needs: test
     runs-on: windows-latest
     permissions:
       contents: read
@@ -104,28 +102,163 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: eval "$CHECKOUT"
-      - uses: actions/setup-python@v6
+      - name: Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Python (teste de ponta a ponta)
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Dependencias Python (e2e)
+        # pywin32: pipe do teste; cryptography: certificado do FortiGate falso
+        run: python -m pip install --upgrade pip pywin32 cryptography
       # so e usado se o instalador oficial do OpenConnect estiver indisponivel
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
           msystem: UCRT64
           update: false
-      - name: Dependencias Python
-        run: python -m pip install --upgrade pip pyside6 pywin32 pywinpty pyinstaller cryptography
-      - name: Testes (logica comum + cliente do servico)
-        run: python -m unittest tests.test_core tests.test_session tests.test_service tests.test_win_client -v
-      - name: Inno Setup
+      - name: Build release (servico e app, MSVC)
+        working-directory: rust
+        run: cargo build --release --target x86_64-pc-windows-msvc -p verkomvpn-service -p verkomvpn-app
+      - name: Montar a pasta de instalacao
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
-          }
-      - name: Gerar app e servico (com teste de ponta a ponta do servico)
+          $stage = "build\windows\stage"
+          New-Item -ItemType Directory -Force "$stage\service", "$stage\openconnect" | Out-Null
+          Copy-Item "rust\target\x86_64-pc-windows-msvc\release\VerkomVPN-Service.exe" "$stage\service\"
+          Copy-Item "rust\target\x86_64-pc-windows-msvc\release\verkomvpn-app.exe" "$stage\VerkomVPN.exe"
+      - name: OpenConnect (instalador oficial, ultima Release, MSYS2) + Wintun
         env:
-          GH_TOKEN: ${{ github.token }}   # baixar o OpenConnect da ultima Release, se preciso
-        run: .\packaging\windows\build.ps1 -Step app -Msys2Root "${{ steps.msys2.outputs.msys2-location }}" -E2E
+          GH_TOKEN: ${{ github.token }}
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $build = "build\windows"
+          $oc = "build\windows\stage\openconnect"
+          New-Item -ItemType Directory -Force $build | Out-Null
+          # 1) instalador oficial gerado pelo CI do projeto OpenConnect
+          $got = $false
+          try {
+            $inst = Join-Path $build "openconnect-installer.exe"
+            Invoke-WebRequest "https://gitlab.com/openconnect/openconnect/-/jobs/artifacts/master/raw/openconnect-installer-MinGW64-GnuTLS.exe?job=MinGW64/GnuTLS" -OutFile $inst
+            Write-Host ("instalador oficial do OpenConnect, sha256: " + (Get-FileHash $inst).Hash)
+            $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
+                Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $sevenZip) { throw "7-Zip nao encontrado" }
+            $x = Join-Path $build "openconnect-extract"
+            & $sevenZip x -y "-o$x" $inst | Out-Null
+            $exe = Get-ChildItem $x -Recurse -Filter "openconnect.exe" | Select-Object -First 1
+            if (-not $exe) { throw "openconnect.exe nao encontrado no instalador oficial" }
+            Get-ChildItem $exe.DirectoryName -File |
+                Where-Object { $_.Extension -in ".exe", ".dll", ".js" -and $_.Name -notlike "uninst*" } |
+                Copy-Item -Destination $oc
+            $got = $true
+          } catch {
+            Write-Host "instalador oficial indisponivel ($_)"
+          }
+          # 2) ultima Release do VerkomVPN, conferida contra o SHA256SUMS
+          if (-not $got) {
+            try {
+              $prev = Join-Path $build "previous-release"
+              New-Item -ItemType Directory -Force $prev | Out-Null
+              gh release download --repo verkombr/VerkomVPN -p "VerkomVPN-Setup-latest.exe" -p "SHA256SUMS" -D $prev --clobber
+              if ($LASTEXITCODE -ne 0) { throw "download da ultima Release falhou" }
+              $sum = (Get-FileHash "$prev\VerkomVPN-Setup-latest.exe" -Algorithm SHA256).Hash.ToLower()
+              $line = Get-Content "$prev\SHA256SUMS" | Where-Object { $_ -match "VerkomVPN-Setup-latest\.exe$" }
+              if (-not $line -or ($line -split "\s+")[0].ToLower() -ne $sum) { throw "SHA-256 do instalador anterior nao confere" }
+              # instala em silencio numa pasta temporaria (a maquina do CI e
+              # descartavel), copia a pasta do OpenConnect e desinstala
+              $x = Join-Path $build "previous-install"
+              # WaitForExit (e nao -Wait): -Wait esperaria tambem o app que o instalador abre no fim
+              $p = Start-Process "$prev\VerkomVPN-Setup-latest.exe" -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS", "/DIR=`"$x`""
+              if (-not $p.WaitForExit(300000)) { throw "instalador anterior nao terminou em 5 minutos" }
+              Start-Sleep -Seconds 2
+              & "$env:SystemRoot\System32\taskkill.exe" /IM VerkomVPN.exe /F 2>$null | Out-Null
+              if ($p.ExitCode -ne 0) { throw "instalador anterior saiu com codigo $($p.ExitCode)" }
+              $src = Join-Path $x "openconnect"
+              if (-not (Test-Path "$src\openconnect.exe")) { throw "openconnect.exe nao esta no instalador anterior" }
+              Copy-Item "$src\*" $oc -Recurse -Force
+              # desinstala (o desinstalador se copia e volta na hora: espera o servico sumir)
+              if (Test-Path "$x\unins000.exe") {
+                Start-Process "$x\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" | Out-Null
+              }
+              for ($i = 0; $i -lt 60 -and ((Get-Service VerkomVPN -ErrorAction SilentlyContinue) -or (Test-Path "$x\unins000.exe")); $i++) {
+                Start-Sleep -Seconds 1
+              }
+              if (Get-Service VerkomVPN -ErrorAction SilentlyContinue) { throw "servico do instalador anterior nao foi removido" }
+              Write-Host "::warning::OpenConnect reaproveitado da ultima Release do VerkomVPN (fonte oficial indisponivel)"
+              $got = $true
+            } catch {
+              Write-Host "ultima Release indisponivel ($_); tentando o MSYS2"
+            }
+          }
+          # 3) MSYS2 (UCRT64 e, se nao houver, MINGW64)
+          if (-not $got) {
+            $env:CHERE_INVOKING = "1"
+            & "$MSYS2_ROOT\usr\bin\bash.exe" -l "packaging\windows\collect-openconnect.sh" $oc
+            if ($LASTEXITCODE -ne 0) { throw "coleta do OpenConnect pelo MSYS2 falhou" }
+          }
+          Get-ChildItem $oc | Format-Table Name, Length
+          if (-not (Test-Path "$oc\vpnc-script-win.js")) {
+            Write-Host "vpnc-script-win.js nao veio no pacote; baixando do projeto oficial"
+            Invoke-WebRequest "https://gitlab.com/openconnect/vpnc-scripts/-/raw/master/vpnc-script-win.js" -OutFile "$oc\vpnc-script-win.js"
+          }
+          Write-Host ("vpnc-script-win.js sha256: " + (Get-FileHash "$oc\vpnc-script-win.js").Hash)
+          # Wintun: DLL assinada oficial, conferida pelo hash publicado em wintun.net
+          $wtZip = Join-Path $build "wintun.zip"
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $wtZip
+          $hash = (Get-FileHash $wtZip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51") {
+            throw "hash do Wintun nao confere: $hash"
+          }
+          Expand-Archive $wtZip -DestinationPath "$build\wintun"
+          Copy-Item "$build\wintun\wintun\bin\amd64\wintun.dll" $oc
+          # o OpenConnect precisa rodar sem o MSYS2 (so com as DLLs copiadas)
+          & "$oc\openconnect.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "openconnect.exe --version falhou (DLLs incompletas?)" }
+      - name: Autoteste do servico
+        run: |
+          & "build\windows\stage\service\VerkomVPN-Service.exe" --selftest
+          if ($LASTEXITCODE -ne 0) { throw "autoteste do servico falhou (codigo $LASTEXITCODE)" }
+      # O servico Rust e so' pipe (RUST-PORT 3.3): nao ha variante conpty
+      - name: Compilar o teste de ponta a ponta do app
+        working-directory: rust
+        run: cargo test --release -p verkomvpn-app --target x86_64-pc-windows-msvc --no-run
+      - name: Teste de ponta a ponta do servico instalado
+        run: |
+          $svc = "build\windows\stage\service\VerkomVPN-Service.exe"
+          try {
+            & $svc --install
+            if ($LASTEXITCODE -ne 0) { throw "instalacao do servico falhou" }
+            python "packaging\windows\e2e_service.py" "pipe"
+            if ($LASTEXITCODE -ne 0) { throw "e2e_service.py falhou" }
+            # o app Rust (sessao + backend + pin) pelo mesmo servico
+            python "packaging\windows\e2e_app.py"
+            if ($LASTEXITCODE -ne 0) { throw "e2e_app.py falhou" }
+          } finally {
+            # desinstala SEMPRE (tambem em caso de falha) e mostra o log
+            & $svc --uninstall | Out-Null
+            $log = Join-Path $env:ProgramData "VerkomVPN\service.log"
+            if (Test-Path $log) {
+              Write-Host "===== service.log ====="
+              Get-Content $log
+            }
+          }
+
+      - name: Licencas (OpenConnect, Wintun, VerkomVPN)
+        run: |
+          $stage = "build\windows\stage"
+          New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
+          Copy-Item "build\windows\wintun\wintun\LICENSE.txt" "$stage\licenses\Wintun-LICENSE.txt"
+          Copy-Item "LICENSE" "$stage\licenses\VerkomVPN-LICENSE.txt"
+          Set-Content "$stage\licenses\OpenConnect.txt" @"
+          OpenConnect (https://www.infradead.org/openconnect/) - LGPL-2.1.
+          Binarios do instalador oficial do projeto (CI do GitLab) ou do MSYS2, sem modificacoes.
+          Codigo-fonte: https://gitlab.com/openconnect/openconnect
+          vpnc-script-win.js: https://gitlab.com/openconnect/vpnc-scripts (GPL-2.0)
+          "@
+          Get-ChildItem $stage -Recurse -File | Format-Table FullName, Length
 
       # --- assinatura dos nossos .exe (antes de entrarem no instalador)
       - name: Enviar .exe para assinatura
@@ -161,14 +294,91 @@ jobs:
             if ($sig.Status -ne "Valid") { throw "assinatura invalida em $f" }
           }
 
-      - name: Capturas da janela (para conferir o visual)
-        uses: actions/upload-artifact@v6
-        with:
-          name: screenshots-windows
-          path: dist/screenshots/*.png
-          if-no-files-found: warn
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
       - name: Gerar instalador
-        run: .\packaging\windows\build.ps1 -Step installer
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path "rust\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DStageDir=$PWD\build\windows\stage" "/DOutputDir=$PWD\dist" "packaging\windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falhou (codigo $LASTEXITCODE)" }
+          Get-ChildItem dist
+
+      # Quem ja usa a versao anterior (a Release mais recente; na 1.0.0, a
+      # 0.8.0 em Python) recebe esta por cima: conexoes, senhas, o "Iniciar
+      # com o sistema" e o servico tem que continuar valendo.
+      - name: Atualizar por cima da versao anterior (sem tela)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path "rust\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $prev = "build\windows\upgrade-prev"
+          New-Item -ItemType Directory -Force $prev | Out-Null
+          gh release download --repo $env:GITHUB_REPOSITORY -p "VerkomVPN-Setup-latest.exe" -p "SHA256SUMS" -D $prev --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::sem Release anterior: teste de atualizacao pulado"; exit 0 }
+          $sum = (Get-FileHash "$prev\VerkomVPN-Setup-latest.exe" -Algorithm SHA256).Hash.ToLower()
+          $line = Get-Content "$prev\SHA256SUMS" | Where-Object { $_ -match "VerkomVPN-Setup-latest\.exe$" }
+          if (-not $line -or ($line -split "\s+")[0].ToLower() -ne $sum) { throw "SHA-256 do instalador anterior nao confere" }
+          function Install($exe) {
+            $p = Start-Process $exe -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+            if (-not $p.WaitForExit(300000)) { throw "instalador $exe nao terminou em 5 minutos" }
+            if ($p.ExitCode -ne 0) { throw "instalador $exe saiu com codigo $($p.ExitCode)" }
+            Start-Sleep -Seconds 3
+            # o instalador reabre o app no fim (tambem em silencio)
+            & "$env:SystemRoot\System32\taskkill.exe" /IM VerkomVPN.exe /F 2>$null | Out-Null
+          }
+          $app = Join-Path $env:ProgramFiles "VerkomVPN"
+          Install "$prev\VerkomVPN-Setup-latest.exe"
+          Write-Host ("anterior: " + (Get-Item "$app\VerkomVPN.exe").VersionInfo.ProductVersion)
+          # dados do usuario como a versao anterior deixaria
+          $cfgDir = Join-Path $env:APPDATA "VerkomVPN"
+          New-Item -ItemType Directory -Force $cfgDir | Out-Null
+          $cfg = Join-Path $cfgDir "config.json"
+          Set-Content $cfg '{"profiles": {"Cliente CI": {"gateways": ["vpn.exemplo.invalid:443"], "user": "ci", "persistent": false}}, "certs": {"vpn.exemplo.invalid:443": "0011223344556677889900112233445566778899001122334455667788990011"}, "last": "Cliente CI"}'
+          $before = Get-Content $cfg -Raw | ConvertFrom-Json
+          cmdkey /generic:"VerkomVPN:Cliente CI" /user:ci /pass:nao-e-uma-senha-real | Out-Null
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          Set-ItemProperty $run -Name VerkomVPN -Value "`"$app\VerkomVPN.exe`" --hidden"
+          # a versao nova por cima
+          $new = Get-ChildItem "dist\VerkomVPN-Setup-$ver.exe"
+          Install $new.FullName
+          $fail = @()
+          $vi = (Get-Item "$app\VerkomVPN.exe").VersionInfo
+          Write-Host "nova: $($vi.ProductName) $($vi.ProductVersion)"
+          if ($vi.ProductName -ne "VerkomVPN") { $fail += "ProductName do VerkomVPN.exe: '$($vi.ProductName)' (o SignPath exige VerkomVPN)" }
+          if (-not $vi.ProductVersion.StartsWith($ver)) { $fail += "VerkomVPN.exe nao e' a versao $ver" }
+          $svi = (Get-Item "$app\service\VerkomVPN-Service.exe").VersionInfo
+          if ($svi.ProductName -ne "VerkomVPN") { $fail += "ProductName do servico: '$($svi.ProductName)'" }
+          foreach ($d in "$app\_internal", "$app\service\_internal") {
+            if (Test-Path $d) { $fail += "sobrou $d da versao anterior" }
+          }
+          foreach ($f in "openconnect\openconnect.exe", "openconnect\wintun.dll", "licenses\OpenConnect.txt") {
+            if (-not (Test-Path (Join-Path $app $f))) { $fail += "faltou $f" }
+          }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='VerkomVPN'"
+          Write-Host "servico: $($svc.State) $($svc.PathName)"
+          if (-not $svc) { $fail += "servico VerkomVPN sumiu" }
+          elseif ($svc.State -ne "Running") { $fail += "servico VerkomVPN nao esta rodando ($($svc.State))" }
+          elseif ($svc.PathName -notlike "*\service\VerkomVPN-Service.exe*") { $fail += "servico aponta para $($svc.PathName)" }
+          # o app novo pode regravar o arquivo; o que importa e' o conteudo
+          $after = Get-Content $cfg -Raw | ConvertFrom-Json
+          if (($after.profiles | ConvertTo-Json -Depth 5 -Compress) -ne ($before.profiles | ConvertTo-Json -Depth 5 -Compress)) { $fail += "as conexoes mudaram na atualizacao" }
+          if (($after.certs | ConvertTo-Json -Compress) -ne ($before.certs | ConvertTo-Json -Compress)) { $fail += "os certificados guardados mudaram na atualizacao" }
+          if (-not (cmdkey /list:"VerkomVPN:Cliente CI" | Select-String "VerkomVPN:Cliente CI")) { $fail += "a senha guardada sumiu" }
+          $autostart = (Get-ItemProperty $run -Name VerkomVPN -ErrorAction SilentlyContinue).VerkomVPN
+          if ($autostart -ne "`"$app\VerkomVPN.exe`" --hidden") { $fail += "Iniciar com o sistema mudou: $autostart" }
+          if (-not (Get-ItemProperty "HKLM:\SOFTWARE\VerkomVPN" -Name CheckUpdates -ErrorAction SilentlyContinue)) { $fail += "CheckUpdates (padrao da maquina) sumiu" }
+          # limpa a maquina do CI
+          cmdkey /delete:"VerkomVPN:Cliente CI" | Out-Null
+          Remove-ItemProperty $run -Name VerkomVPN -ErrorAction SilentlyContinue
+          Start-Process (Join-Path $app "unins000.exe") -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; throw "atualizacao por cima falhou" }
+          Write-Host "atualizacao por cima: ok"
 
       # --- assinatura do instalador
       - name: Enviar instalador para assinatura
@@ -199,11 +409,168 @@ jobs:
           Write-Host "$($f.Name) : $($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid") { throw "assinatura invalida no instalador" }
           Copy-Item $f.FullName dist\ -Force
+      - name: Copia com nome fixo (.../releases/latest/download/VerkomVPN-Setup-latest.exe)
+        run: |
+          $f = Get-ChildItem dist\VerkomVPN-Setup-[0-9]*.exe | Select-Object -First 1
           Copy-Item $f.FullName dist\VerkomVPN-Setup-latest.exe -Force
       - uses: actions/upload-artifact@v6
         with:
           name: verkomvpn-windows
           path: dist/*.exe
+          if-no-files-found: error
+
+  # Um .deb por arquitetura, compilado no Ubuntu 22.04 (o binario roda no
+  # 22.04 e mais novos e no Debian 12: so' depende da glibc 2.35).
+  deb:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - name: Versao da tag confere com o codigo
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          code="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust/Cargo.toml | head -1)"
+          test "v$code" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != versao $code"; exit 1; }
+      - name: Rust
+        uses: dtolnay/rust-toolchain@1.97.0
+      - name: Gerar .deb
+        run: |
+          bash scripts/build-deb.sh
+          deb="$(ls dist/verkomvpn_*_${{ matrix.arch }}.deb)"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          # glibc maxima exigida pelo binario
+          objdump -T build/deb/*/usr/bin/verkomvpn | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          # copia com nome fixo: .../releases/latest/download/verkomvpn_latest_<arq>.deb
+          cp "$deb" "dist/verkomvpn_latest_${{ matrix.arch }}.deb"
+      # Quem ja usa a versao anterior (a Release mais recente; na 1.0.0, a
+      # 0.8.0 em Python, "all") recebe esta por cima pelo apt.
+      - name: Atualizar por cima da versao anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          prev="$(mktemp -d)"; chmod 755 "$prev"
+          if gh release download --repo "$GITHUB_REPOSITORY" -D "$prev" \
+               -p "verkomvpn_latest_${{ matrix.arch }}.deb" -p SHA256SUMS 2>/dev/null \
+             || gh release download --repo "$GITHUB_REPOSITORY" -D "$prev" \
+               -p "verkomvpn_latest_all.deb" -p SHA256SUMS; then
+            (cd "$prev" && sha256sum --ignore-missing -c SHA256SUMS)
+            sudo apt-get install -y -qq "$prev"/verkomvpn_latest_*.deb >/dev/null
+            echo "anterior: $(dpkg-query -W -f '${Version} ${Architecture}' verkomvpn)"
+          else
+            echo "::warning::sem Release anterior: so' a instalacao limpa sera testada"
+          fi
+          sudo apt-get install -y -qq "$PWD/dist/verkomvpn_latest_${{ matrix.arch }}.deb" >/dev/null
+          code="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust/Cargo.toml | head -1)"
+          got="$(dpkg-query -W -f '${Version} ${Architecture}' verkomvpn)"
+          echo "instalada: $got"
+          test "$got" = "$code ${{ matrix.arch }}"
+          verkomvpn --version
+          verkomvpn --version | grep -q "$code"
+          test -x /usr/lib/verkomvpn/verkomvpn-helper
+          # o pacote Python deixava o app em /usr/lib/verkomvpn/verkomvpn: o dpkg remove
+          test ! -e /usr/lib/verkomvpn/verkomvpn
+          test -f /etc/apt/sources.list.d/verkomvpn.sources
+          test -f /usr/share/keyrings/verkomvpn-archive-keyring.gpg
+          getent group verkomvpn
+      - uses: actions/upload-artifact@v6
+        with:
+          name: verkomvpn-deb-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # Capturas de tela: so' quando rodado a mao (workflow_dispatch). O
+  # visual e' conferido localmente antes de cada patch; aqui ficam para
+  # uma conferencia do Windows quando for preciso.
+  captures-linux:
+    if: github.event_name == 'workflow_dispatch'
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Baixar o codigo
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - name: Rust (stable)
+        uses: dtolnay/rust-toolchain@1.97.0
+      - name: GTK 4 e tela virtual
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libgtk-4-dev \
+            libglib2.0-dev libcairo2-dev libpango1.0-dev libxkbcommon-x11-0 \
+            xvfb xauth fonts-dejavu-core fonts-cantarell adwaita-icon-theme >/dev/null
+      - name: Compilar o app
+        working-directory: rust
+        run: cargo build --release -p verkomvpn-app
+      - name: Capturas
+        env:
+          ICED_BACKEND: tiny-skia
+        run: |
+          export HOME="$(mktemp -d)"
+          timeout 180 xvfb-run -a -s "-screen 0 1280x1024x24" \
+            rust/target/release/verkomvpn-app --screenshots "$GITHUB_WORKSPACE/shots"
+          ls -l shots
+      - uses: actions/upload-artifact@v6
+        with:
+          name: screenshots-linux
+          path: shots/*.png
+          if-no-files-found: error
+
+  captures-windows:
+    if: github.event_name == 'workflow_dispatch'
+    needs: windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Baixar o codigo
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: eval "$CHECKOUT"
+      - name: Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Compilar o app
+        working-directory: rust
+        run: cargo build --release --target x86_64-pc-windows-msvc -p verkomvpn-app
+      - name: Capturas
+        env:
+          ICED_BACKEND: tiny-skia
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP "appdata"
+          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          $p = Start-Process "rust\target\x86_64-pc-windows-msvc\release\verkomvpn-app.exe" `
+            -ArgumentList "--screenshots", "$env:GITHUB_WORKSPACE\shots" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "o app nao terminou as capturas em 3 minutos" }
+          if ($p.ExitCode -ne 0) { throw "capturas falharam (codigo $($p.ExitCode))" }
+          Get-ChildItem shots
+      - uses: actions/upload-artifact@v6
+        with:
+          name: screenshots-windows
+          path: shots/*.png
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -222,6 +589,11 @@ jobs:
           pattern: verkomvpn-*
           path: dist
           merge-multiple: true
+      - name: Copia para quem ainda esta na 0.x (Python)
+        run: |
+          # a 0.8.0 procura verkomvpn_latest_all.deb: entrega o amd64 com esse nome
+          cp dist/verkomvpn_latest_amd64.deb dist/verkomvpn_latest_all.deb
+          ls -la dist
       - name: Notas da versao (CHANGELOG.md)
         run: |
           ver="${GITHUB_REF_NAME#v}"
@@ -240,7 +612,7 @@ jobs:
           **Ubuntu/Debian:**
 
           ```bash
-          sudo apt install ./verkomvpn_*_all.deb
+          sudo apt install ./verkomvpn_*_amd64.deb   # ou _arm64.deb
           ```
 
           Veja o [README](${{ github.server_url }}/${{ github.repository }}#instalação) para outras formas de instalar
@@ -278,8 +650,9 @@ jobs:
         run: eval "$CHECKOUT"
       - uses: actions/download-artifact@v7
         with:
-          name: verkomvpn-deb
+          pattern: verkomvpn-deb-*
           path: dist
+          merge-multiple: true
       - name: Montar e assinar o repositorio
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}

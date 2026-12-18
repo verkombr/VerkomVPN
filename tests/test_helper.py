@@ -27,12 +27,16 @@ class HelperValidationTests(unittest.TestCase):
         self.assertRejected("pppd", "vpn.x.com", "443", "joao", SHA)
         self.assertRejected("--script=/tmp/x", "vpn.x.com", "443", "joao", PIN)
 
-    def test_cert_format_must_match_engine(self):
+    def test_cert_must_be_a_pin(self):
         self.assertRejected("openconnect", "vpn.x.com", "443", "joao", SHA)
+
+    def test_openfortivpn_is_gone(self):
+        # 1.0.0: so' o OpenConnect (nem com argumentos validos)
+        self.assertRejected("openfortivpn", "vpn.x.com", "443", "joao", SHA)
         self.assertRejected("openfortivpn", "vpn.x.com", "443", "joao", PIN)
 
     def test_option_injection(self):
-        for engine, cert in (("openconnect", PIN), ("openfortivpn", SHA)):
+        for engine, cert in (("openconnect", PIN),):
             self.assertRejected(engine, "-c", "443", "joao", cert)
             self.assertRejected(engine, "vpn.x.com", "443", "--script=/tmp/x", cert)
             self.assertRejected(engine, "vpn.x.com", "443", "--pppd-plugin=/tmp/x.so", cert)

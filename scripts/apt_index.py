@@ -5,6 +5,9 @@
 
 DIR_DO_REPO precisa ter pool/**.deb. Cria dists/stable/main/binary-{all,amd64,arm64}
 e dists/stable/Release. So usa a biblioteca padrao e o dpkg-deb.
+
+Cada indice binary-ARQ lista so os pacotes daquela arquitetura e os "all"
+(a versao Python era "all"; o app Rust tem um .deb por arquitetura).
 """
 import email.utils
 import gzip
@@ -35,15 +38,21 @@ def package_stanza(repo, path):
     return control + "\n" + "\n".join(extra) + "\n"
 
 
+def deb_arch(path):
+    return subprocess.run(["dpkg-deb", "-f", path, "Architecture"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
 def build(repo):
     debs = sorted(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(repo, "pool"))
                   for f in fs if f.endswith(".deb"))
     if not debs:
         raise SystemExit("nenhum .deb em pool/")
-    packages = "\n".join(package_stanza(repo, p) for p in debs).encode()
+    stanzas = [(deb_arch(p), package_stanza(repo, p)) for p in debs]
     dist = os.path.join(repo, "dists", SUITE)
     files = {}
     for arch in ARCHES:
+        packages = "\n".join(s for a, s in stanzas if a in (arch, "all")).encode()
         sub = f"{COMPONENT}/binary-{arch}"
         os.makedirs(os.path.join(dist, sub), exist_ok=True)
         gz = gzip.compress(packages, 9, mtime=0)

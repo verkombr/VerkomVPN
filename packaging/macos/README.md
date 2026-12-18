@@ -1,9 +1,10 @@
 # VerkomVPN para macOS (planejado)
 
-- **Cliente VPN**: openfortivpn (`brew install openfortivpn`) ou OpenConnect.
+- **Cliente VPN**: OpenConnect (`brew install openconnect`).
 - **Privilégios**: LaunchDaemon auxiliar instalado com `SMAppService`, que
-  aceita só host/porta/usuário/hash (mesma ideia do `verkomvpn-helper` do Linux).
-- **Interface**: barra de menus (rumps/PyObjC ou SwiftUI `MenuBarExtra`).
-- **Senhas**: Keychain (`keyring`).
-- **Reaproveitar**: `src/verkomvpn/core.py`.
+  aceita só host/porta/usuário/pin (mesma ideia do `verkomvpn-helper` do Linux).
+- **Interface**: o mesmo app Rust (iced roda no macOS); bandeja pelo
+  `tray-icon`, que já é usado no Windows.
+- **Senhas**: Keychain.
+- **Reaproveitar**: `rust/core` inteiro.
 - **Distribuição**: `.dmg` assinado e notarizado (exige conta Apple Developer).
