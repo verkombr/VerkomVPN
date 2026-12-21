@@ -3,7 +3,7 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [1.0.0] - 2026-12-18
+## [1.0.0] - 2026-12-21
 
 O VerkomVPN agora é escrito em **Rust**: um binário só, sem Python nem GTK no
 Linux e sem Qt no Windows. Atualiza por cima da 0.8.0 mantendo conexões,
