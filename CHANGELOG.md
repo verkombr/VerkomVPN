@@ -3,6 +3,21 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+- **Botão direito** numa conexão: Conectar, Editar, Favoritar, Selecionar
+  várias e Excluir.
+- **Favoritos**: a conexão favorita ganha uma ★ e fica no topo da lista (e do
+  menu da bandeja).
+- **Selecionar várias**: Ctrl+clique marca uma a uma, Shift+clique marca um
+  intervalo e Ctrl+A marca todas as da lista; "Excluir" (ou a tecla Delete)
+  apaga as marcadas de uma vez, com uma confirmação só. Esc limpa a seleção.
+
+### Alterado
+- Importar do FortiClient: as conexões novas já vêm com o usuário e a senha
+  padrão das Configurações (o backup nunca traz credenciais).
+
 ## [1.0.0] - 2026-12-21
 
 O VerkomVPN agora é escrito em **Rust**: um binário só, sem Python nem GTK no

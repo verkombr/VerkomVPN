@@ -1,5 +1,12 @@
 # Assinatura do instalador do Windows (SignPath Foundation)
 
+> **Situação (12/2026):** o primeiro pedido foi recusado. A SignPath Foundation
+> só aprova projetos que já têm visibilidade pública (estrelas, forks,
+> contribuidores, artigos ou discussões fora do GitHub). Dá para pedir de novo
+> quando o projeto crescer, ou assinar pela SignPath paga com o mesmo CI. Até
+> lá, o passo de assinatura fica desligado (a variável do passo 4 não existe)
+> e as Releases saem sem assinatura, com o `SHA256SUMS`.
+
 Com o instalador assinado, o Windows mostra **"Editor: SignPath Foundation"** em
 vez de "Editor desconhecido", e o aviso do SmartScreen vai sumindo conforme o
 instalador ganha reputação. É gratuito para projetos de código aberto.

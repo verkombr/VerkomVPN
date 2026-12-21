@@ -33,4 +33,6 @@ licenses\                       licenças de terceiros
 
 ## Próximos passos
 
-- Assinatura de código (remove o aviso do SmartScreen), em análise no SignPath.
+- Assinatura de código (remove o aviso do SmartScreen): adiada. O pedido à
+  SignPath Foundation foi recusado em 12/2026 por falta de visibilidade
+  pública; o CI continua pronto ([docs/SIGNPATH.md](../../docs/SIGNPATH.md)).

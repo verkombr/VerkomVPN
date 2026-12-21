@@ -85,6 +85,32 @@ pub enum Message {
     /// Linha da lista clicada: preenche usuario/senha/persistente
     /// (Python `_on_row_selected`).
     ProfileSelected(String),
+    /// Linha da lista com o botão direito: abre o menu de contexto.
+    ProfileContext(String),
+    /// Menu de contexto: fechar (clique fora, Esc).
+    ContextClose,
+    /// Menu de contexto: "Conectar".
+    ContextConnect(String),
+    /// Menu de contexto: "Editar…".
+    ContextEdit(String),
+    /// Menu de contexto: "Favoritar"/"Remover dos favoritos".
+    ContextFavorite(String),
+    /// Menu de contexto: "Selecionar várias" (começa a seleção por ela).
+    ContextMark(String),
+    /// Menu de contexto: "Excluir…" (a da linha ou as selecionadas).
+    ContextDelete(String),
+    /// Seleção de várias: "Todas" (Ctrl+A) — as visíveis na lista.
+    MarkAll,
+    /// Seleção de várias: "Limpar".
+    MarkClear,
+    /// Tecla Delete fora dos campos: excluir a selecionada (ou as marcadas).
+    KeyDelete,
+    /// Tecla Esc: fecha o menu de contexto / limpa a seleção / cancela.
+    KeyEscape,
+    /// Ctrl/Shift mudaram (Ctrl+clique e Shift+clique na lista).
+    Modifiers(iced::keyboard::Modifiers),
+    /// Posição do mouse na área da janela (onde o menu de contexto abre).
+    Pointer(iced::Point),
     /// Campo de usuário do cartão de acesso.
     UserField(String),
     /// Campo de senha do cartão de acesso.
@@ -239,6 +265,19 @@ impl fmt::Debug for Message {
             Message::SystemTheme(_) => f.write_str("SystemTheme"),
             Message::SearchChanged(t) => f.debug_tuple("SearchChanged").field(t).finish(),
             Message::ProfileSelected(n) => f.debug_tuple("ProfileSelected").field(n).finish(),
+            Message::ProfileContext(n) => f.debug_tuple("ProfileContext").field(n).finish(),
+            Message::ContextClose => f.write_str("ContextClose"),
+            Message::ContextConnect(n) => f.debug_tuple("ContextConnect").field(n).finish(),
+            Message::ContextEdit(n) => f.debug_tuple("ContextEdit").field(n).finish(),
+            Message::ContextFavorite(n) => f.debug_tuple("ContextFavorite").field(n).finish(),
+            Message::ContextMark(n) => f.debug_tuple("ContextMark").field(n).finish(),
+            Message::ContextDelete(n) => f.debug_tuple("ContextDelete").field(n).finish(),
+            Message::MarkAll => f.write_str("MarkAll"),
+            Message::MarkClear => f.write_str("MarkClear"),
+            Message::KeyDelete => f.write_str("KeyDelete"),
+            Message::KeyEscape => f.write_str("KeyEscape"),
+            Message::Modifiers(m) => f.debug_tuple("Modifiers").field(m).finish(),
+            Message::Pointer(p) => f.debug_tuple("Pointer").field(p).finish(),
             Message::UserField(t) => f.debug_tuple("UserField").field(t).finish(),
             Message::PwField(_) => f.write_str("PwField"),
             Message::RememberToggled(v) => f.debug_tuple("RememberToggled").field(v).finish(),
@@ -373,6 +412,15 @@ impl fmt::Debug for Editor {
             .field("error", &self.error)
             .finish()
     }
+}
+
+/// Menu do botão direito aberto sobre uma linha da lista.
+#[derive(Clone, Debug)]
+pub struct ContextMenu {
+    /// Conexão da linha clicada.
+    pub name: String,
+    /// Onde o mouse estava (coordenadas da área abaixo da barra de título).
+    pub at: iced::Point,
 }
 
 /// Acoes da barra de titulo propria (a janela nao tem a do sistema).
@@ -544,8 +592,16 @@ pub struct AppState {
     pub keyring: bool,
     /// Editor "Nova/Editar conexão" aberto (troca a tela principal).
     pub editor: Option<Editor>,
-    /// Confirmacao de exclusao aberta: nome da conexao.
-    pub delete_confirm: Option<String>,
+    /// Confirmacao de exclusao aberta: as conexoes (uma ou varias).
+    pub delete_confirm: Option<Vec<String>>,
+    /// Seleção de várias (Ctrl+clique, Shift+clique, Ctrl+A).
+    pub marked: std::collections::BTreeSet<String>,
+    /// Menu do botão direito aberto.
+    pub context: Option<ContextMenu>,
+    /// Ctrl/Shift apertados agora.
+    pub modifiers: iced::keyboard::Modifiers,
+    /// Ultima posição do mouse na área da janela.
+    pub pointer: iced::Point,
     /// Menu ☰ do cabecalho aberto.
     pub menu_open: bool,
     /// Tela "Configurações" aberta (rascunho).
@@ -636,6 +692,10 @@ impl AppState {
             keyring,
             editor: None,
             delete_confirm: None,
+            marked: Default::default(),
+            context: None,
+            modifiers: Default::default(),
+            pointer: iced::Point::ORIGIN,
             menu_open: false,
             settings: None,
             anims: crate::anim::Anims::new(),
@@ -690,6 +750,10 @@ impl AppState {
             keyring: false,
             editor: None,
             delete_confirm: None,
+            marked: Default::default(),
+            context: None,
+            modifiers: Default::default(),
+            pointer: iced::Point::ORIGIN,
             menu_open: false,
             settings: None,
             anims: crate::anim::Anims::new(),
@@ -781,7 +845,60 @@ impl AppState {
             Message::TrayDisconnect => self.disconnect(),
             Message::TrayQuit => self.teardown(),
             Message::SearchChanged(t) => self.search = t,
-            Message::ProfileSelected(n) => self.select_profile(&n),
+            Message::ProfileSelected(n) => self.row_clicked(&n),
+            Message::ProfileContext(n) => self.open_context(&n),
+            Message::ContextClose => self.context = None,
+            Message::ContextConnect(n) => {
+                self.context = None;
+                self.marked.clear();
+                self.select_profile(&n);
+                self.connect_clicked();
+            }
+            Message::ContextEdit(n) => {
+                self.context = None;
+                if self.session.is_none() && self.editor.is_none() {
+                    self.select_profile(&n);
+                    self.open_editor(&n);
+                }
+            }
+            Message::ContextFavorite(n) => {
+                self.context = None;
+                self.toggle_favorite(&n);
+            }
+            Message::ContextMark(n) => {
+                self.context = None;
+                self.toggle_mark(&n);
+            }
+            Message::ContextDelete(n) => {
+                self.context = None;
+                if self.marked.is_empty() {
+                    self.select_profile(&n);
+                }
+                self.editor_delete();
+            }
+            Message::MarkAll => {
+                if self.list_active() {
+                    self.context = None;
+                    self.marked = self.visible_profiles().into_iter().collect();
+                }
+            }
+            Message::MarkClear => self.marked.clear(),
+            Message::KeyDelete => {
+                if self.list_active() && (self.selected.is_some() || !self.marked.is_empty()) {
+                    self.editor_delete();
+                }
+            }
+            Message::KeyEscape => {
+                if self.context.is_some() {
+                    self.context = None;
+                } else if self.delete_confirm.is_some() {
+                    self.delete_confirm = None;
+                } else if self.list_active() {
+                    self.marked.clear();
+                }
+            }
+            Message::Modifiers(m) => self.modifiers = m,
+            Message::Pointer(p) => self.pointer = p,
             Message::UserField(t) => self.user_field = t,
             Message::PwField(t) => self.pw_field = t,
             Message::RememberToggled(v) => self.remember = v,
@@ -1159,6 +1276,34 @@ impl AppState {
             None => return,
         };
         let new = verkomvpn_core::forticlient::merge_profiles(map, &imported);
+        // as novas ja' vem com o usuário e a senha padrão das Configurações
+        // (o backup nunca traz credenciais)
+        let user = self.default_user();
+        let pw = self.default_pw();
+        let mut applied = false;
+        for n in &new {
+            if !user.is_empty() {
+                if let Some(p) = self
+                    .config
+                    .profiles_mut()
+                    .get_mut(n)
+                    .and_then(Value::as_object_mut)
+                {
+                    let empty = p
+                        .get("user")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .is_empty();
+                    if empty {
+                        p.insert("user".into(), Value::String(user.clone()));
+                        applied = true;
+                    }
+                }
+            }
+            if !pw.is_empty() && self.pwds.set(n, &pw) {
+                applied = true;
+            }
+        }
         let _ = self.config.save(); // Python: sem tratamento de erro
         let (n, old) = (new.len(), imported.len() - new.len());
         let novas = match n {
@@ -1171,21 +1316,139 @@ impl AppState {
             1 => format!("{novas} (1 já existia e não foi alterada)."),
             o => format!("{novas} ({o} já existiam e não foram alteradas)."),
         };
+        if applied {
+            let what = match (user.is_empty(), pw.is_empty()) {
+                (false, false) => "o usuário e a senha padrão",
+                (false, true) => "o usuário padrão",
+                _ => "a senha padrão",
+            };
+            self.status
+                .push_str(&format!(" As novas usam {what} das Configurações."));
+        }
     }
 
-    /// Nomes visiveis na lista: ordenados por minúsculas + filtro da busca
-    /// (Python `_reload_list` + `_filter_row`).
+    /// Todas as conexoes na ordem da lista: favoritas primeiro, depois por
+    /// minúsculas (a bandeja usa a mesma ordem).
+    pub fn ordered_profiles(&self) -> Vec<String> {
+        let profiles = self.config.profiles();
+        let mut names: Vec<String> = profiles.keys().cloned().collect();
+        names.sort_by_key(|n| (!is_favorite(profiles.get(n)), n.to_lowercase()));
+        names
+    }
+
+    /// Nomes visiveis na lista: a ordem de `ordered_profiles` + o filtro da
+    /// busca (Python `_reload_list` + `_filter_row`).
     pub fn visible_profiles(&self) -> Vec<String> {
         let q = self.search.trim().to_lowercase();
-        let mut names: Vec<String> = self
-            .config
-            .profiles()
-            .keys()
+        self.ordered_profiles()
+            .into_iter()
             .filter(|n| q.is_empty() || n.to_lowercase().contains(&q))
-            .cloned()
-            .collect();
-        names.sort_by_key(|n| n.to_lowercase());
-        names
+            .collect()
+    }
+
+    /// A conexao esta' nos favoritos (fica no topo da lista)?
+    pub fn favorite(&self, name: &str) -> bool {
+        is_favorite(self.config.profiles().get(name))
+    }
+
+    /// A lista aceita cliques/atalhos agora? (tela principal, sem sessao,
+    /// sem dialogo por cima)
+    fn list_active(&self) -> bool {
+        self.session.is_none()
+            && self.editor.is_none()
+            && self.settings.is_none()
+            && self.delete_confirm.is_none()
+            && self.cert.is_none()
+            && self.token.is_none()
+            && !self.about_open
+            && self.update_done.is_none()
+    }
+
+    /// Clique numa linha: Ctrl marca/desmarca, Shift marca o intervalo,
+    /// clique simples seleciona so' ela (e limpa a seleção de várias).
+    fn row_clicked(&mut self, name: &str) {
+        self.context = None;
+        if self.modifiers.command() {
+            self.toggle_mark(name);
+        } else if self.modifiers.shift() {
+            self.mark_range(name);
+        } else {
+            self.marked.clear();
+            self.select_profile(name);
+        }
+    }
+
+    /// Ctrl+clique: a primeira vez leva junto a que ja' estava selecionada.
+    fn toggle_mark(&mut self, name: &str) {
+        if !self.config.profiles().contains_key(name) {
+            return;
+        }
+        if self.marked.is_empty() {
+            if let Some(s) = self.selected.clone() {
+                self.marked.insert(s);
+            }
+        }
+        if !self.marked.remove(name) {
+            self.marked.insert(name.to_string());
+        }
+    }
+
+    /// Shift+clique: marca da selecionada (ou da ultima marcada) ate' esta,
+    /// na ordem em que a lista mostra.
+    fn mark_range(&mut self, name: &str) {
+        let names = self.visible_profiles();
+        let Some(to) = names.iter().position(|n| n == name) else {
+            return;
+        };
+        let from = self
+            .selected
+            .as_ref()
+            .and_then(|s| names.iter().position(|n| n == s))
+            .unwrap_or(to);
+        let (a, b) = (from.min(to), from.max(to));
+        self.marked.extend(names[a..=b].iter().cloned());
+    }
+
+    /// Botão direito numa linha: abre o menu onde o mouse esta'. Fora da
+    /// seleção de várias, seleciona a linha (como num gerenciador de arquivos).
+    fn open_context(&mut self, name: &str) {
+        if !self.list_active() || !self.config.profiles().contains_key(name) {
+            return;
+        }
+        if !self.marked.is_empty() && !self.marked.contains(name) {
+            self.marked.clear();
+        }
+        if self.marked.is_empty() {
+            self.select_profile(name);
+        }
+        self.context = Some(ContextMenu {
+            name: name.to_string(),
+            at: self.pointer,
+        });
+    }
+
+    /// "Favoritar"/"Remover dos favoritos" (o campo `favorite` do perfil).
+    fn toggle_favorite(&mut self, name: &str) {
+        let on = !self.favorite(name);
+        let Some(p) = self
+            .config
+            .profiles_mut()
+            .get_mut(name)
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        if on {
+            p.insert("favorite".into(), Value::Bool(true));
+        } else {
+            p.remove("favorite");
+        }
+        let _ = self.config.save();
+        self.status = if on {
+            format!("“{name}” está nos favoritos.")
+        } else {
+            format!("“{name}” saiu dos favoritos.")
+        };
     }
 
     /// Segunda linha de cada linha da lista, na mesma ordem dos tags do
@@ -1395,6 +1658,8 @@ impl AppState {
         if self.editor.is_some() || self.session.is_some() {
             return;
         }
+        self.marked.clear();
+        self.context = None;
         // conexao nova ja' vem com os padroes das Configurações
         self.editor = Some(Editor {
             existing: None,
@@ -1451,6 +1716,8 @@ impl AppState {
         if rows.is_empty() {
             rows.push(self.empty_row());
         }
+        self.marked.clear();
+        self.context = None;
         self.editor = Some(Editor {
             existing: Some(name.to_string()),
             name: name.to_string(),
@@ -1471,36 +1738,54 @@ impl AppState {
         if self.editor.is_some() || self.session.is_some() {
             return;
         }
+        // seleção de várias: todas as marcadas, na ordem da lista
+        if !self.marked.is_empty() {
+            let names: Vec<String> = self
+                .ordered_profiles()
+                .into_iter()
+                .filter(|n| self.marked.contains(n))
+                .collect();
+            if !names.is_empty() {
+                self.delete_confirm = Some(names);
+            }
+            return;
+        }
         let Some(name) = self.selected.clone() else {
             self.status = "Selecione a conexão que quer excluir.".into();
             return;
         };
-        self.delete_confirm = Some(name);
+        self.delete_confirm = Some(vec![name]);
     }
 
     /// Confirmacao "Excluir a conexão “…”?": `true` apaga de verdade.
     pub fn delete_confirmed(&mut self, yes: bool) {
-        let Some(name) = self.delete_confirm.take() else {
+        let Some(names) = self.delete_confirm.take() else {
             return;
         };
-        if !yes {
+        if !yes || self.session.is_some() {
             return;
         }
-        self.pwds.clear(&name);
-        self.config.profiles_mut().remove(&name);
-        if self.last_profile().as_deref() == Some(name.as_str()) {
-            if let Some(o) = self.config.data.as_object_mut() {
-                o.remove("last");
+        for name in &names {
+            self.pwds.clear(name);
+            self.config.profiles_mut().remove(name);
+            self.marked.remove(name);
+            if self.last_profile().as_deref() == Some(name.as_str()) {
+                if let Some(o) = self.config.data.as_object_mut() {
+                    o.remove("last");
+                }
+            }
+            if self.selected.as_deref() == Some(name.as_str()) {
+                self.selected = None;
+                self.user_field.clear();
+                self.pw_field.clear();
+                self.persist = false;
             }
         }
-        if self.selected.as_deref() == Some(name.as_str()) {
-            self.selected = None;
-            self.user_field.clear();
-            self.pw_field.clear();
-            self.persist = false;
-        }
         let _ = self.config.save(); // Python: `cfg.save()` sem tratamento
-        self.status = format!("Conexão “{name}” excluída.");
+        self.status = match names.as_slice() {
+            [one] => format!("Conexão “{one}” excluída."),
+            many => format!("{} conexões excluídas.", many.len()),
+        };
     }
 
     /// Campos do editor: so' tocam quando o editor esta aberto.
@@ -1898,6 +2183,13 @@ impl AppState {
     }
 }
 
+/// Perfil marcado como favorito (`"favorite": true`).
+fn is_favorite(p: Option<&Value>) -> bool {
+    p.and_then(|p| p.get("favorite"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// Nome do sistema para o diagnóstico (Python `_os_name`):
 /// `PRETTY_NAME (kernel)`; `None` se `/etc/os-release` nao existir.
 fn os_name() -> Option<String> {
@@ -2203,6 +2495,98 @@ mod tests {
         cfg.save().unwrap();
         cfg.load();
         cfg
+    }
+
+    #[test]
+    fn favorites_come_first_in_the_list_and_the_tray() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::with_config(config_many(tmp.path()));
+        st.apply(Message::ContextFavorite("Zeta".into()));
+        assert!(st.favorite("Zeta"));
+        assert_eq!(st.visible_profiles(), vec!["Zeta", "alfa", "Beta"]);
+        assert_eq!(
+            crate::tray::snapshot(&st).profiles,
+            vec!["Zeta", "alfa", "Beta"]
+        );
+        // grava no perfil e volta ao normal ao desfavoritar
+        let mut disk = Config::new(st.config.path.clone());
+        disk.load();
+        assert_eq!(disk.profiles()["Zeta"]["favorite"], json!(true));
+        st.apply(Message::ContextFavorite("Zeta".into()));
+        assert!(!st.favorite("Zeta"));
+        assert!(st.config.profiles()["Zeta"].get("favorite").is_none());
+        assert_eq!(st.visible_profiles(), vec!["alfa", "Beta", "Zeta"]);
+    }
+
+    /// Ctrl+clique marca (levando a ja' selecionada), Shift+clique marca o
+    /// intervalo, clique simples volta a uma so'.
+    #[test]
+    fn ctrl_and_shift_click_select_many() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::with_config(config_many(tmp.path()));
+        st.apply(Message::ProfileSelected("alfa".into()));
+        let ctrl = iced::keyboard::Modifiers::CTRL;
+        st.apply(Message::Modifiers(ctrl));
+        st.apply(Message::ProfileSelected("Zeta".into()));
+        assert_eq!(st.marked.iter().collect::<Vec<_>>(), ["Zeta", "alfa"]);
+        st.apply(Message::ProfileSelected("Zeta".into())); // desmarca
+        assert_eq!(st.marked.iter().collect::<Vec<_>>(), ["alfa"]);
+        st.apply(Message::Modifiers(iced::keyboard::Modifiers::SHIFT));
+        st.apply(Message::ProfileSelected("Zeta".into()));
+        assert_eq!(st.marked.len(), 3, "Shift: de alfa ate' Zeta");
+        st.apply(Message::Modifiers(Default::default()));
+        st.apply(Message::ProfileSelected("Beta".into()));
+        assert!(st.marked.is_empty());
+        assert_eq!(st.selected.as_deref(), Some("Beta"));
+    }
+
+    /// Ctrl+A + Excluir: confirma uma vez e apaga todas.
+    #[test]
+    fn delete_many_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::with_config(config_many(tmp.path()));
+        st.apply(Message::ProfileSelected("Beta".into()));
+        st.apply(Message::MarkAll);
+        assert_eq!(st.marked.len(), 3);
+        st.apply(Message::KeyDelete);
+        assert_eq!(st.delete_confirm.as_deref().map(<[String]>::len), Some(3));
+        st.apply(Message::DeleteConfirmed(true));
+        assert!(st.config.profiles().is_empty());
+        assert!(st.marked.is_empty() && st.selected.is_none());
+        assert_eq!(st.status, "3 conexões excluídas.");
+        let mut disk = Config::new(st.config.path.clone());
+        disk.load();
+        assert!(disk.profiles().is_empty());
+    }
+
+    /// Esc: fecha o menu, depois limpa a seleção; a exclusao pede
+    /// confirmação e o Esc nela cancela.
+    #[test]
+    fn context_menu_and_escape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::with_config(config_many(tmp.path()));
+        st.apply(Message::Pointer(iced::Point::new(40.0, 120.0)));
+        st.apply(Message::ProfileContext("Beta".into()));
+        let ctx = st.context.clone().expect("menu aberto");
+        assert_eq!((ctx.name.as_str(), ctx.at.y), ("Beta", 120.0));
+        assert_eq!(
+            st.selected.as_deref(),
+            Some("Beta"),
+            "o botão direito seleciona"
+        );
+        st.apply(Message::KeyEscape);
+        assert!(st.context.is_none());
+        st.apply(Message::ProfileContext("Beta".into()));
+        st.apply(Message::ContextDelete("Beta".into()));
+        assert!(st.context.is_none());
+        assert!(st.delete_confirm.is_some());
+        st.apply(Message::KeyEscape);
+        assert!(st.delete_confirm.is_none());
+        assert!(st.config.profiles().contains_key("Beta"));
+        // com sessao/editor aberto o menu nao abre
+        st.apply(Message::EditorNew);
+        st.apply(Message::ProfileContext("Beta".into()));
+        assert!(st.context.is_none());
     }
 
     #[test]
@@ -2623,7 +3007,10 @@ mod tests {
         let mut st = state_in(tmp.path());
         st.apply(Message::ProfileSelected("Cliente Exemplo".into()));
         st.apply(Message::EditorDelete);
-        assert_eq!(st.delete_confirm.as_deref(), Some("Cliente Exemplo"));
+        assert_eq!(
+            st.delete_confirm.as_deref(),
+            Some(&["Cliente Exemplo".to_string()][..])
+        );
         st.apply(Message::DeleteConfirmed(false));
         assert!(st.config.profiles().contains_key("Cliente Exemplo"));
     }
@@ -2919,6 +3306,35 @@ mod tests {
         );
         let disk = std::fs::read_to_string(st.config.path).unwrap();
         assert!(disk.contains("Novo Cliente"));
+    }
+
+    /// Com usuário padrão nas Configurações, as importadas ja' vem com ele
+    /// (o backup nao traz credenciais); as que ja' existiam nao mudam.
+    #[test]
+    fn backup_import_uses_the_default_user() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = state_in(tmp.path());
+        st.config.data["default_user"] = json!("joao.silva");
+        let backup = tmp.path().join("fc.conf");
+        std::fs::write(&backup, BACKUP_XML).unwrap();
+        st.apply(Message::BackupChosen(Some(backup)));
+        assert_eq!(
+            st.config.data["profiles"]["Novo Cliente"]["user"],
+            json!("joao.silva")
+        );
+        assert_eq!(
+            st.config.data["profiles"]["Cliente Exemplo"]["user"],
+            json!("")
+        );
+        assert!(
+            st.status
+                .ends_with("As novas usam o usuário padrão das Configurações."),
+            "{}",
+            st.status
+        );
+        let mut disk = Config::new(st.config.path.clone());
+        disk.load();
+        assert_eq!(disk.profiles()["Novo Cliente"]["user"], json!("joao.silva"));
     }
 
     /// Cancelar no seletor (None): nao toca em nada (Python `GLib.Error`).

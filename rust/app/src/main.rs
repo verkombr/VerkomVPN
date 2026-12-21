@@ -168,6 +168,12 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
     if let Message::Shots(ev) = message {
         return shots::handle(state, ev);
     }
+    // o mouse mexe o tempo todo: so' guarda a posicao (o menu de contexto
+    // abre ali); nada mais precisa rodar
+    if let Message::Pointer(p) = message {
+        state.pointer = p;
+        return Task::none();
+    }
     // o pedido de fechar chega ANTES do pump: fechar = esconder na bandeja
     let hide_on_close = match &message {
         Message::WindowEvent(id, window::Event::CloseRequested) => Some(*id),
@@ -271,8 +277,35 @@ fn subscription(state: &AppState) -> Subscription<Message> {
         window::open_events().map(Message::WindowOpened),
         window::events().map(|(id, event)| Message::WindowEvent(id, event)),
         iced::system::theme_changes().map(Message::SystemTheme),
+        iced::event::listen_with(keyboard_event),
         frames,
     ])
+}
+
+/// Atalhos da lista: Ctrl/Shift (para os cliques), Ctrl+A, Delete e Esc.
+/// Teclas que um campo de texto ja' usou (Ctrl+A na busca…) ficam de fora.
+fn keyboard_event(
+    event: iced::Event,
+    status: iced::event::Status,
+    _id: window::Id,
+) -> Option<Message> {
+    use iced::keyboard::{key::Named, Event as K, Key};
+    let iced::Event::Keyboard(ev) = event else {
+        return None;
+    };
+    match ev {
+        K::ModifiersChanged(m) => Some(Message::Modifiers(m)),
+        K::KeyPressed { .. } if status == iced::event::Status::Captured => None,
+        K::KeyPressed { key, modifiers, .. } => match key.as_ref() {
+            Key::Named(Named::Delete) => Some(Message::KeyDelete),
+            Key::Named(Named::Escape) => Some(Message::KeyEscape),
+            Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("a") => {
+                Some(Message::MarkAll)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Qual tela ocupa a janela (para a animacao de troca).
@@ -658,7 +691,14 @@ fn profile_row<'a>(state: &'a AppState, name: String) -> Element<'a, Message> {
     } else {
         state.profile_tags(&name)
     };
-    let selected = state.selected.as_deref() == Some(name.as_str());
+    let multi = !state.marked.is_empty();
+    let marked = state.marked.contains(&name);
+    // com a seleção de várias, o destaque e' o das marcadas
+    let selected = if multi {
+        marked
+    } else {
+        state.selected.as_deref() == Some(name.as_str())
+    };
     let dot = if live {
         let on = state.session.as_ref().unwrap().connected();
         container(
@@ -673,24 +713,54 @@ fn profile_row<'a>(state: &'a AppState, name: String) -> Element<'a, Message> {
 
     // Python: barra de 4 px na cor da marca a esquerda da linha selecionada
     let brand = pal(dark, "brand");
-    let bar = container(space::Space::new())
-        .width(4)
-        .height(28)
+    let bar: Element<'a, Message> = if multi {
+        // seleção de várias: caixinha marcada/desmarcada no lugar da barra
+        let ink = if marked { brand } else { pal(dark, "border") };
+        container(
+            text(if marked { "✓" } else { " " })
+                .size(11)
+                .color(Color::WHITE),
+        )
+        .width(16)
+        .height(16)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
         .style(move |_| iced::widget::container::Style {
-            background: selected.then_some(Background::Color(brand)),
-            border: border::rounded(2),
+            background: marked.then_some(Background::Color(brand)),
+            border: border::rounded(4).width(1.5).color(ink),
             ..Default::default()
-        });
+        })
+        .into()
+    } else {
+        container(space::Space::new())
+            .width(4)
+            .height(28)
+            .style(move |_| iced::widget::container::Style {
+                background: selected.then_some(Background::Color(brand)),
+                border: border::rounded(2),
+                ..Default::default()
+            })
+            .into()
+    };
+    // favorita: estrela antes do nome (e ela fica no topo da lista)
+    let title: Element<'a, Message> = if state.favorite(&name) {
+        row![
+            text("★").size(13).color(pal(dark, "brand")),
+            text(name.clone()).size(15)
+        ]
+        .spacing(6)
+        .align_y(Vertical::Center)
+        .into()
+    } else {
+        text(name.clone()).size(15).into()
+    };
     let content = row![
         bar,
         // sem tags, so' o nome (centrado na linha)
         if sub.is_empty() {
-            column![text(name.clone()).size(15)]
+            column![title]
         } else {
-            column![
-                text(name.clone()).size(15),
-                text(sub).size(12).color(pal(dark, "muted"))
-            ]
+            column![title, text(sub).size(12).color(pal(dark, "muted"))]
         }
         .spacing(2)
         .width(Length::Fill),
@@ -700,11 +770,10 @@ fn profile_row<'a>(state: &'a AppState, name: String) -> Element<'a, Message> {
     .align_y(Vertical::Center);
 
     // Python: com sessao ativa a lista e insensivel
-    let msg = state
-        .session
-        .is_none()
-        .then(|| Message::ProfileSelected(name.to_string()));
-    button(content)
+    let idle = state.session.is_none();
+    let msg = idle.then(|| Message::ProfileSelected(name.to_string()));
+    let right = idle.then(|| Message::ProfileContext(name.to_string()));
+    let b = button(content)
         .width(Length::Fill)
         .padding([7, 10])
         .on_press_maybe(msg)
@@ -725,8 +794,12 @@ fn profile_row<'a>(state: &'a AppState, name: String) -> Element<'a, Message> {
                 shadow: iced::Shadow::default(),
                 snap: true,
             }
-        })
-        .into()
+        });
+    // botão direito: menu de contexto (Conectar, Editar, Favoritar…)
+    match right {
+        Some(m) => iced::widget::mouse_area(b).on_right_press(m).into(),
+        None => b.into(),
+    }
 }
 
 /// Linha "Cancelar  Salvar" alinhada a direita.
@@ -1449,6 +1522,37 @@ fn body<'a>(state: &'a AppState) -> Element<'a, Message> {
         );
     }
 
+    // menu do botão direito: abre onde o mouse estava; clicar fora fecha
+    if let Some(ctx) = &state.context {
+        layers.push(
+            iced::widget::mouse_area(
+                container(space::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .on_press(Message::ContextClose)
+            .on_right_press(Message::ContextClose)
+            .into(),
+        );
+        let menu = context_menu(state, &ctx.name);
+        let at = ctx.at;
+        layers.push(
+            iced::widget::responsive(move |size| {
+                // cabe na janela: vira para a esquerda/para cima perto da borda
+                let x = at.x.min(size.width - CONTEXT_W - 6.0).max(6.0);
+                let y = if at.y + menu.1 > size.height - 6.0 {
+                    (at.y - menu.1).max(6.0)
+                } else {
+                    at.y
+                };
+                iced::widget::pin(iced::widget::opaque(context_card(dark, menu.0.clone())))
+                    .position(iced::Point::new(x, y))
+                    .into()
+            })
+            .into(),
+        );
+    }
+
     // dialogos por cima, com o fundo escurecendo e o cartao subindo
     // (mesma prioridade do `dialog_kind`)
     let dialog: Option<Element<'a, Message>> = if let Some(c) = &state.cert {
@@ -1456,7 +1560,7 @@ fn body<'a>(state: &'a AppState) -> Element<'a, Message> {
     } else if let Some(s) = &state.token {
         Some(token_dialog(state, s))
     } else if let Some(name) = &state.delete_confirm {
-        Some(delete_dialog(state, name))
+        Some(delete_dialog(state, name.as_slice()))
     } else if state.about_open {
         Some(about_dialog(state))
     } else {
@@ -1500,9 +1604,107 @@ fn body<'a>(state: &'a AppState) -> Element<'a, Message> {
                 .into(),
         );
     }
-    iced::widget::Stack::with_children(layers)
-        .width(Length::Fill)
-        .height(Length::Fill)
+    // a posicao do mouse (relativa a esta area) e' onde o menu de contexto abre
+    iced::widget::mouse_area(
+        iced::widget::Stack::with_children(layers)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_move(Message::Pointer)
+    .into()
+}
+
+/// Largura do menu do botão direito.
+const CONTEXT_W: f32 = 230.0;
+
+/// Item do menu do botão direito: rotulo, acao e se e' vermelho.
+#[derive(Clone)]
+enum ContextItem {
+    Item(String, Message, bool),
+    Rule,
+}
+
+/// Itens do menu do botão direito (e a altura, para caber na janela).
+fn context_menu(state: &AppState, name: &str) -> (Vec<ContextItem>, f32) {
+    use ContextItem::{Item, Rule};
+    let n = name.to_string();
+    let items = if state.marked.len() > 1 && state.marked.contains(name) {
+        vec![
+            Item(
+                format!("Excluir as {} selecionadas…", state.marked.len()),
+                Message::ContextDelete(n),
+                true,
+            ),
+            Item("Limpar a seleção".into(), Message::MarkClear, false),
+        ]
+    } else {
+        let fav = if state.favorite(name) {
+            "Remover dos favoritos"
+        } else {
+            "Favoritar (fica no topo)"
+        };
+        vec![
+            Item("Conectar".into(), Message::ContextConnect(n.clone()), false),
+            Item("Editar…".into(), Message::ContextEdit(n.clone()), false),
+            Item(fav.into(), Message::ContextFavorite(n.clone()), false),
+            Item(
+                "Selecionar várias (Ctrl+clique)".into(),
+                Message::ContextMark(n.clone()),
+                false,
+            ),
+            Rule,
+            Item("Excluir…".into(), Message::ContextDelete(n), true),
+        ]
+    };
+    let h = 12.0
+        + items
+            .iter()
+            .map(|i| match i {
+                Item(..) => 31.0,
+                Rule => 9.0,
+            })
+            .sum::<f32>();
+    (items, h)
+}
+
+/// Cartao do menu do botão direito (mesmo visual do menu ☰).
+fn context_card<'a>(dark: bool, items: Vec<ContextItem>) -> Element<'a, Message> {
+    let mut col = column![].spacing(1);
+    for i in items {
+        col = col.push(match i {
+            ContextItem::Item(label, msg, danger) => {
+                let b = button(text(label).size(13))
+                    .width(Length::Fill)
+                    .padding([7, 10])
+                    .on_press(msg)
+                    .style(move |_, st| {
+                        let mut s = button_style(dark, Kind::Ghost, st);
+                        s.border = border::rounded(7);
+                        if danger {
+                            s.text_color = pal(dark, "danger_fg");
+                        }
+                        s
+                    });
+                Element::from(b)
+            }
+            ContextItem::Rule => container(iced::widget::rule::horizontal(1.0))
+                .padding([4, 6])
+                .into(),
+        });
+    }
+    container(col)
+        .padding(6)
+        .width(Length::Fixed(CONTEXT_W))
+        .style(move |_| iced::widget::container::Style {
+            background: Some(Background::Color(pal(dark, "card"))),
+            border: border::rounded(10).width(1).color(pal(dark, "border")),
+            shadow: iced::Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.22),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 18.0,
+            },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -1564,13 +1766,48 @@ fn main_view<'a>(state: &'a AppState) -> Element<'a, Message> {
             dark,
             "Excluir",
             Kind::Danger,
-            "Excluir a conexão selecionada",
+            if state.marked.is_empty() {
+                "Excluir a conexão selecionada"
+            } else {
+                "Excluir as conexões selecionadas"
+            },
             (!busy).then_some(Message::EditorDelete)
         ),
     ]
     .spacing(6)
     .align_y(Vertical::Center)]
     .spacing(12);
+    // seleção de várias (Ctrl+clique / Shift+clique / Ctrl+A)
+    if !state.marked.is_empty() && !busy {
+        let n = state.marked.len();
+        let label = if n == 1 {
+            "1 selecionada".to_string()
+        } else {
+            format!("{n} selecionadas")
+        };
+        conns = conns.push(
+            row![
+                text(label).size(13).color(pal(dark, "muted")),
+                space::horizontal(),
+                tiny_button(
+                    dark,
+                    "Todas",
+                    Kind::Neutral,
+                    "Selecionar todas as da lista (Ctrl+A)",
+                    Some(Message::MarkAll)
+                ),
+                tiny_button(
+                    dark,
+                    "Limpar",
+                    Kind::Neutral,
+                    "Desfazer a seleção (Esc)",
+                    Some(Message::MarkClear)
+                ),
+            ]
+            .spacing(6)
+            .align_y(Vertical::Center),
+        );
+    }
     if names.is_empty() && state.search.is_empty() {
         conns = conns.push(
             container(
@@ -1788,13 +2025,31 @@ fn token_dialog<'a>(
 
 /// Exclusao (Python `AlertDialog`): "Excluir a conexão “X”?" — Cancelar
 /// primeiro (padrao do Python).
-fn delete_dialog<'a>(state: &'a AppState, name: &'a str) -> Element<'a, Message> {
+fn delete_dialog<'a>(state: &'a AppState, names: &'a [String]) -> Element<'a, Message> {
     let dark = state.dark();
+    let (title, detail) = match names {
+        [one] => (
+            format!("Excluir a conexão “{one}”?"),
+            "A senha guardada dela também é apagada.".to_string(),
+        ),
+        many => {
+            // ate' 5 nomes; o resto vira "e mais N"
+            let mut list: Vec<String> = many.iter().take(5).map(|n| format!("• {n}")).collect();
+            if many.len() > 5 {
+                list.push(format!("e mais {}", many.len() - 5));
+            }
+            (
+                format!("Excluir {} conexões?", many.len()),
+                format!(
+                    "{}\n\nAs senhas guardadas delas também são apagadas.",
+                    list.join("\n")
+                ),
+            )
+        }
+    };
     column![
-        text(format!("Excluir a conexão “{name}”?"))
-            .size(17)
-            .width(Length::Fill),
-        hint(dark, "A senha guardada dela também é apagada."),
+        text(title).size(17).width(Length::Fill),
+        hint(dark, detail),
         space::Space::new().height(4),
         actions(vec![
             btn(dark, Kind::Neutral, "Cancelar", Some(Message::EditorCancel)),

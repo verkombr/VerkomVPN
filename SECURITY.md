@@ -79,8 +79,9 @@ O app consulta a API pública de Releases do GitHub (só leitura, sem login) e
 aceita apenas arquivos publicados na Release deste repositório. Antes de
 instalar, confere o SHA-256 contra o `SHA256SUMS` da mesma Release. Isso
 protege contra download corrompido; a autenticidade vem do HTTPS do GitHub.
-Com a assinatura de código (próximo passo), o Windows também passa a conferir
-o editor do instalador.
+Os binários do Windows ainda não são assinados (veja a
+[política de assinatura](CODE_SIGNING_POLICY.md)); com um certificado, o
+Windows também passaria a conferir o editor do instalador.
 
 ## Reportar uma vulnerabilidade
 

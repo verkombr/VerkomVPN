@@ -124,9 +124,8 @@ pub fn snapshot(state: &AppState) -> Data {
     } else {
         "verkomvpn-off"
     };
-    let mut profiles: Vec<String> = state.config.profiles().keys().cloned().collect();
-    // mesma ordenacao do Python (sorted, key=str.lower)
-    profiles.sort_by_key(|a| a.to_lowercase());
+    // a ordem da lista: favoritas primeiro, depois por minúsculas
+    let profiles = state.ordered_profiles();
     Data {
         icon: icon.to_string(),
         status: state.status.clone(),

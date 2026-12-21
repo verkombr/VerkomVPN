@@ -1,10 +1,12 @@
 # Próximos passos
 
-## Em andamento
+## Adiado
 
-- [ ] Assinatura do instalador do Windows pela SignPath Foundation: código
-      pronto (os `.exe` já levam ícone e `ProductName` "VerkomVPN"), falta a
-      aprovação ([guia](SIGNPATH.md)).
+- [ ] Assinatura do instalador do Windows. O CI está pronto para a SignPath
+      (os `.exe` já levam ícone e `ProductName` "VerkomVPN"), mas o pedido à
+      SignPath Foundation foi recusado em 12/2026: o programa gratuito exige
+      visibilidade pública (estrelas, forks, artigos). Pedir de novo quando o
+      projeto crescer, ou usar um certificado pago ([guia](SIGNPATH.md)).
 
 ## Feito
 
