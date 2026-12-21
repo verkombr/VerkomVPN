@@ -341,7 +341,55 @@ jobs:
           $cfg = Join-Path $cfgDir "config.json"
           Set-Content $cfg '{"profiles": {"Cliente CI": {"gateways": ["vpn.exemplo.invalid:443"], "user": "ci", "persistent": false}}, "certs": {"vpn.exemplo.invalid:443": "0011223344556677889900112233445566778899001122334455667788990011"}, "last": "Cliente CI"}'
           $before = Get-Content $cfg -Raw | ConvertFrom-Json
-          cmdkey /generic:"VerkomVPN:Cliente CI" /user:ci /pass:nao-e-uma-senha-real | Out-Null
+          # senha como a 0.8.0 grava (CredWriteW: generica, blob UTF-16LE)
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class VkCred {
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              struct CREDENTIAL {
+                  public int Flags; public int Type; public string TargetName; public string Comment;
+                  public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob;
+                  public int Persist; public int AttributeCount; public IntPtr Attributes;
+                  public string TargetAlias; public string UserName;
+              }
+              [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern bool CredWriteW(ref CREDENTIAL c, int flags);
+              [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern bool CredReadW(string target, int type, int flags, out IntPtr cred);
+              [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              public static extern bool CredDeleteW(string target, int type, int flags);
+              [DllImport("advapi32.dll")] static extern void CredFree(IntPtr p);
+              public static int Write(string target, string user, string secret) {
+                  byte[] b = System.Text.Encoding.Unicode.GetBytes(secret);
+                  CREDENTIAL c = new CREDENTIAL();
+                  c.Type = 1; c.TargetName = target; c.UserName = user; c.Comment = "VerkomVPN";
+                  c.CredentialBlobSize = b.Length; c.Persist = 2;
+                  c.CredentialBlob = Marshal.AllocHGlobal(b.Length);
+                  Marshal.Copy(b, 0, c.CredentialBlob, b.Length);
+                  bool ok = CredWriteW(ref c, 0);
+                  int err = Marshal.GetLastWin32Error();
+                  Marshal.FreeHGlobal(c.CredentialBlob);
+                  return ok ? 0 : err;
+              }
+              public static string Read(string target) {
+                  IntPtr p;
+                  if (!CredReadW(target, 1, 0, out p)) return null;
+                  CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+                  string s = Marshal.PtrToStringUni(c.CredentialBlob, c.CredentialBlobSize / 2);
+                  CredFree(p);
+                  return s;
+              }
+          }
+          "@
+          $target = "VerkomVPN:Cliente CI"
+          $secret = "nao-e-uma-senha-real"
+          $werr = [VkCred]::Write($target, "Cliente CI", $secret)
+          $credOk = ($werr -eq 0) -and ([VkCred]::Read($target) -eq $secret)
+          if (-not $credOk) {
+            # 1312 = sessao sem perfil de credenciais (alguns runners)
+            Write-Host "::warning::nao deu para gravar a senha de teste (CredWrite: $werr); a checagem da senha fica de fora"
+          }
           $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           Set-ItemProperty $run -Name VerkomVPN -Value "`"$app\VerkomVPN.exe`" --hidden"
           # a versao nova por cima
@@ -369,12 +417,16 @@ jobs:
           $after = Get-Content $cfg -Raw | ConvertFrom-Json
           if (($after.profiles | ConvertTo-Json -Depth 5 -Compress) -ne ($before.profiles | ConvertTo-Json -Depth 5 -Compress)) { $fail += "as conexoes mudaram na atualizacao" }
           if (($after.certs | ConvertTo-Json -Compress) -ne ($before.certs | ConvertTo-Json -Compress)) { $fail += "os certificados guardados mudaram na atualizacao" }
-          if (-not (cmdkey /list:"VerkomVPN:Cliente CI" | Select-String "VerkomVPN:Cliente CI")) { $fail += "a senha guardada sumiu" }
+          if ($credOk) {
+            $got = [VkCred]::Read($target)
+            if ($null -eq $got) { $fail += "a senha guardada sumiu" }
+            elseif ($got -ne $secret) { $fail += "a senha guardada mudou" }
+          }
           $autostart = (Get-ItemProperty $run -Name VerkomVPN -ErrorAction SilentlyContinue).VerkomVPN
           if ($autostart -ne "`"$app\VerkomVPN.exe`" --hidden") { $fail += "Iniciar com o sistema mudou: $autostart" }
           if (-not (Get-ItemProperty "HKLM:\SOFTWARE\VerkomVPN" -Name CheckUpdates -ErrorAction SilentlyContinue)) { $fail += "CheckUpdates (padrao da maquina) sumiu" }
           # limpa a maquina do CI
-          cmdkey /delete:"VerkomVPN:Cliente CI" | Out-Null
+          [VkCred]::CredDeleteW($target, 1, 0) | Out-Null
           Remove-ItemProperty $run -Name VerkomVPN -ErrorAction SilentlyContinue
           Start-Process (Join-Path $app "unins000.exe") -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
           if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; throw "atualizacao por cima falhou" }
@@ -465,12 +517,13 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           prev="$(mktemp -d)"; chmod 755 "$prev"
-          if gh release download --repo "$GITHUB_REPOSITORY" -D "$prev" \
-               -p "verkomvpn_latest_${{ matrix.arch }}.deb" -p SHA256SUMS 2>/dev/null \
-             || gh release download --repo "$GITHUB_REPOSITORY" -D "$prev" \
-               -p "verkomvpn_latest_all.deb" -p SHA256SUMS; then
-            (cd "$prev" && sha256sum --ignore-missing -c SHA256SUMS)
-            sudo apt-get install -y -qq "$prev"/verkomvpn_latest_*.deb >/dev/null
+          # uma chamada por arquivo: o gh considera sucesso se UM padrao
+          # bater, e a 0.x so' tem o _all (nao o da arquitetura)
+          dl() { gh release download --repo "$GITHUB_REPOSITORY" -D "$prev" -p "$1" 2>/dev/null; }
+          if dl SHA256SUMS && { dl "verkomvpn_latest_${{ matrix.arch }}.deb" || dl verkomvpn_latest_all.deb; }; then
+            old="$(ls "$prev"/verkomvpn_latest_*.deb)"
+            (cd "$prev" && grep " $(basename "$old")\$" SHA256SUMS | sha256sum -c -)
+            sudo apt-get install -y -qq "$old" >/dev/null
             echo "anterior: $(dpkg-query -W -f '${Version} ${Architecture}' verkomvpn)"
           else
             echo "::warning::sem Release anterior: so' a instalacao limpa sera testada"
