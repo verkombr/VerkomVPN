@@ -673,6 +673,9 @@ jobs:
 
           [Privacidade](${{ github.server_url }}/${{ github.repository }}/blob/main/PRIVACY.md) ·
           [Política de assinatura de código](${{ github.server_url }}/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)
+
+          Free code signing provided by [SignPath.io](https://about.signpath.io),
+          certificate by [SignPath Foundation](https://signpath.org).
           EOF
           cat release-notes.md
           # o app confere os downloads de atualizacao contra este arquivo

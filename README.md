@@ -68,6 +68,9 @@ informações → Executar assim mesmo**. Isso acontece com instaladores ainda s
 assinatura digital; a assinatura está a caminho
 ([política de assinatura](CODE_SIGNING_POLICY.md)).
 
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
 Requer Windows 10 versão 1809 ou mais nova (64 bits). Instalar por cima de uma
 versão anterior mantém as conexões, as senhas e os certificados.
 
