@@ -3,6 +3,15 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+- Configurações → **Conexões → "Excluir todas…"**: apaga todas as conexões e
+  as senhas delas, depois de confirmar.
+
+### Alterado
+- A estrela das favoritas agora é amarela.
+
 ## [1.1.0] - 2026-12-21
 
 ### Adicionado

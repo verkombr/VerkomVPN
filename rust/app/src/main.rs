@@ -745,7 +745,7 @@ fn profile_row<'a>(state: &'a AppState, name: String) -> Element<'a, Message> {
     // favorita: estrela antes do nome (e ela fica no topo da lista)
     let title: Element<'a, Message> = if state.favorite(&name) {
         row![
-            text("★").size(13).color(pal(dark, "brand")),
+            text("★").size(14).color(star_color(dark)),
             text(name.clone()).size(15)
         ]
         .spacing(6)
@@ -1117,13 +1117,42 @@ fn settings_view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .spacing(8),
     );
 
+    let total = state.config.profiles().len();
+    let wipe = (total > 0 && state.session.is_none()).then_some(Message::SettingsDeleteAll);
+    let data = section(
+        dark,
+        "Conexões",
+        column![
+            row![
+                text(match total {
+                    0 => "Nenhuma conexão cadastrada.".to_string(),
+                    1 => "1 conexão cadastrada.".to_string(),
+                    n => format!("{n} conexões cadastradas."),
+                })
+                .size(14)
+                .width(Length::Fill),
+                btn(dark, Kind::Danger, "Excluir todas…", wipe),
+            ]
+            .spacing(10)
+            .align_y(Vertical::Center),
+            hint(
+                dark,
+                "Apaga todas as conexões e as senhas guardadas delas (pede \
+                 confirmação). Os certificados e as outras configurações \
+                 ficam. Com uma conexão ativa, desconecte antes."
+            ),
+        ]
+        .spacing(8),
+    );
+
     let mut col = column![
         text("Configurações").size(19),
         look,
         behavior,
         defaults,
         security,
-        debug
+        debug,
+        data
     ]
     .spacing(14);
     if let Some(err) = &s.error {
@@ -1614,6 +1643,15 @@ fn body<'a>(state: &'a AppState) -> Element<'a, Message> {
     .into()
 }
 
+/// Amarelo da estrela das favoritas (mais claro no tema escuro).
+fn star_color(dark: bool) -> Color {
+    if dark {
+        Color::from_rgb8(0xFF, 0xC8, 0x3D)
+    } else {
+        Color::from_rgb8(0xF0, 0xA8, 0x00)
+    }
+}
+
 /// Largura do menu do botão direito.
 const CONTEXT_W: f32 = 230.0;
 
@@ -2038,10 +2076,16 @@ fn delete_dialog<'a>(state: &'a AppState, names: &'a [String]) -> Element<'a, Me
             if many.len() > 5 {
                 list.push(format!("e mais {}", many.len() - 5));
             }
+            let all = many.len() == state.config.profiles().len();
             (
-                format!("Excluir {} conexões?", many.len()),
+                if all {
+                    format!("Excluir todas as {} conexões?", many.len())
+                } else {
+                    format!("Excluir {} conexões?", many.len())
+                },
                 format!(
-                    "{}\n\nAs senhas guardadas delas também são apagadas.",
+                    "{}\n\nAs senhas guardadas delas também são apagadas. \
+                     Não dá para desfazer.",
                     list.join("\n")
                 ),
             )

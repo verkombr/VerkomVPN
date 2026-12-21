@@ -201,6 +201,8 @@ pub enum Message {
     SettingsPw(String),
     /// Configurações: porta padrão dos endereços novos.
     SettingsPort(String),
+    /// Configurações: "Excluir todas…" (abre a confirmação).
+    SettingsDeleteAll,
     /// Configurações: "Salvar".
     SettingsSave,
     /// Configurações: "Cancelar" (descarta o rascunho).
@@ -334,6 +336,7 @@ impl fmt::Debug for Message {
             // a senha padrao e' secreta: nao entra no Debug (regra 7)
             Message::SettingsPw(_) => f.write_str("SettingsPw"),
             Message::SettingsPort(t) => f.debug_tuple("SettingsPort").field(t).finish(),
+            Message::SettingsDeleteAll => f.write_str("SettingsDeleteAll"),
             Message::SettingsSave => f.write_str("SettingsSave"),
             Message::SettingsCancel => f.write_str("SettingsCancel"),
             Message::Frame(_) => f.write_str("Frame"),
@@ -989,6 +992,12 @@ impl AppState {
             Message::SettingsPort(t) => self.settings_field(|s| {
                 s.port = t.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
             }),
+            Message::SettingsDeleteAll => {
+                let names = self.ordered_profiles();
+                if self.settings.is_some() && self.session.is_none() && !names.is_empty() {
+                    self.delete_confirm = Some(names);
+                }
+            }
             Message::SettingsSave => self.settings_save(),
             Message::SettingsCancel => {
                 // "Cancelar" desfaz a previa: volta ao tema gravado
@@ -2557,6 +2566,29 @@ mod tests {
         let mut disk = Config::new(st.config.path.clone());
         disk.load();
         assert!(disk.profiles().is_empty());
+    }
+
+    /// Configurações → "Excluir todas…": confirma antes; "Cancelar" nao
+    /// apaga nada; com sessao ativa nem abre.
+    #[test]
+    fn settings_delete_all_asks_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::with_config(config_many(tmp.path()));
+        st.apply(Message::SettingsDeleteAll);
+        assert!(st.delete_confirm.is_none(), "so' dentro das Configurações");
+        st.apply(Message::MenuSettings);
+        st.apply(Message::SettingsDeleteAll);
+        assert_eq!(st.delete_confirm.as_deref().map(<[String]>::len), Some(3));
+        st.apply(Message::DeleteConfirmed(false));
+        assert_eq!(st.config.profiles().len(), 3);
+        st.apply(Message::SettingsDeleteAll);
+        st.apply(Message::DeleteConfirmed(true));
+        assert!(st.config.profiles().is_empty());
+        assert!(
+            st.settings.is_some(),
+            "a tela de Configurações continua aberta"
+        );
+        assert_eq!(st.status, "3 conexões excluídas.");
     }
 
     /// Esc: fecha o menu, depois limpa a seleção; a exclusao pede
