@@ -1,10 +1,9 @@
 # Política de assinatura de código
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
-
-*(Assinatura de código gratuita fornecida pela SignPath.io, certificado da
-SignPath Foundation.)*
+**Situação atual:** os binários do Windows ainda **não são assinados**. A
+integridade de cada Release pode ser conferida pelo `SHA256SUMS` publicado junto,
+gerado pelo GitHub Actions. Esta política descreve como a assinatura vai
+funcionar quando um certificado for adotado.
 
 ## O que é assinado
 
@@ -28,7 +27,7 @@ Toda versão assinada precisa de aprovação manual de um aprovador.
 | Revisores (revisam contribuições externas) | [@verkombr](https://github.com/verkombr) |
 | Aprovadores (aprovam cada assinatura) | [@verkombr](https://github.com/verkombr) |
 
-Todos usam autenticação em dois fatores no GitHub e na SignPath.
+Todos usam autenticação em dois fatores no GitHub e no serviço de assinatura.
 
 ## Privacidade
 

@@ -65,11 +65,8 @@ administrador **uma vez**; depois disso, conectar não pede mais nada.
 
 Se o Windows mostrar *"O Windows protegeu o seu computador"*, clique em **Mais
 informações → Executar assim mesmo**. Isso acontece com instaladores ainda sem
-assinatura digital; a assinatura está a caminho
-([política de assinatura](CODE_SIGNING_POLICY.md)).
-
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
+assinatura digital ([política de assinatura](CODE_SIGNING_POLICY.md)). Confira
+o arquivo baixado com o `SHA256SUMS` da Release.
 
 Requer Windows 10 versão 1809 ou mais nova (64 bits). Instalar por cima de uma
 versão anterior mantém as conexões, as senhas e os certificados.
