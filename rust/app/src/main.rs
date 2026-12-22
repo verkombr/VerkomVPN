@@ -143,7 +143,15 @@ fn close_window(state: &mut AppState, id: window::Id) -> Task<Message> {
 fn boot(hidden: bool) -> (AppState, Task<Message>) {
     let mut state = AppState::new();
     single_instance::acquire(state.loop_.clone());
-    state.tray = tray::spawn(state.loop_.clone()).ok();
+    // no login (`--hidden`) a bandeja do Linux espera a barra do sistema subir
+    #[cfg(not(windows))]
+    {
+        state.tray = tray::spawn(state.loop_.clone(), hidden).ok();
+    }
+    #[cfg(windows)]
+    {
+        state.tray = tray::spawn(state.loop_.clone()).ok();
+    }
     state.sync_tray();
     // primeira verificacao de atualizacao 5s depois (Python
     // `timeout_add_seconds(5, ...)`); o ciclo de 12h em diante e'

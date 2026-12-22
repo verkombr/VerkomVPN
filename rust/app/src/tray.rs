@@ -180,12 +180,18 @@ mod linux {
 
     /// Cria e dispara a bandeja (so' no main — testes nunca chamam: o spawn
     /// depende de D-Bus e pode demorar/falhar em ambiente sem watcher).
-    pub fn spawn(loop_: Arc<UiLoop>) -> Result<Tray, ksni::Error> {
+    ///
+    /// `at_login` (autostart, `--hidden`): no login o app pode subir antes
+    /// da barra do GNOME (a extensao AppIndicator); sem o watcher o spawn
+    /// falhava, o app abria a janela e o X fechava de vez. Assim o item
+    /// espera o watcher aparecer e o icone surge sozinho.
+    pub fn spawn(loop_: Arc<UiLoop>, at_login: bool) -> Result<Tray, ksni::Error> {
         let data = Arc::new(Mutex::new(Data::default()));
         let handle = State {
             loop_,
             data: data.clone(),
         }
+        .assume_sni_available(at_login)
         .spawn()?;
         Ok(Tray { handle, data })
     }

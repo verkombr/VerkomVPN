@@ -3,6 +3,13 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Corrigido
+- Ubuntu: ao iniciar com o sistema, o app às vezes subia antes da barra do
+  GNOME, ficava sem ícone na bandeja, abria a janela e o X fechava de vez.
+  Agora ele espera a barra e o ícone aparece sozinho.
+
 ## [1.1.1] - 2026-12-21
 
 ### Adicionado
